@@ -19,8 +19,8 @@ El objetivo es disponer de un dispositivo:
   **ANSI #10** (4.5 mm / 6.0–6.1 mm) o **EU 6 mm / #13** (6.0 mm / 9.0 mm).
 - **Modular y económico**: ~12–16 € (28BYJ-48 + ULN2003) o ~25–35 € (NEMA 17 +
   TMC2209 silencioso).
-- **Imprimible sin soportes**: 5 archivos OpenSCAD paramétricos y **28 `.stl`**
-  verificados con `trimesh` listos para FDM en PETG.
+- **Imprimible sin soportes**: 6 archivos OpenSCAD paramétricos (+ librería común) y **33 `.stl`**
+  auditados con `trimesh` (tapa plana + guía circular 360° en dos piezas, carcasa nativa ESP32-S3) listos para FDM en PETG.
 - **Autónomo**: se configura por **BLE GATT** o portal cautivo WiFi y guarda
   posición/calibración en NVS incluso tras un corte de luz.
 - **Abierto y seguro**: HTTP (token opcional con rate-limiting), MQTT (TLS
@@ -50,7 +50,7 @@ AutoRoller v1.2.0 abstrae placas, drivers, LEDs, botones y finales de carrera en
 | `docs/`          | Documentación completa: hardware, impresión 3D, montaje, API, BLE, voz       |
 | `firmware/`      | Proyecto PlatformIO v1.2.0 (10 entornos de placa/driver + tests `native`)    |
 | `firmware/data/` | Interfaz web embebida servida desde LittleFS (auth, favoritas, horarios, OTA)|
-| `3d-models/`     | 5 `.scad` paramétricos, librería común, 28 `.stl`, `build_stls.sh`, `verify_stls.py` |
+| `3d-models/`     | 6 `.scad` paramétricos, librería común, 33 `.stl`, `build_stls.sh`, `verify_stls.py` |
 | `mobile/`        | App móvil React Native (Expo 52 + NativeWind v4 + Zustand + SecureStore)     |
 | `companion/`     | App standalone Web Bluetooth para configuración y control inicial            |
 | `scripts/`       | Utilidades Python (`discover.py`, `control.py`, `provision.py`, `ble_provision.py`) |
@@ -59,7 +59,7 @@ AutoRoller v1.2.0 abstrae placas, drivers, LEDs, botones y finales de carrera en
 ## Documentación
 
 1. [Selección de hardware](docs/hardware.md) — matriz multi-hardware, pinouts, torque y BOM realista.
-2. [Piezas a imprimir en 3D](docs/3d-printing.md) — suite paramétrica, los 28 STLs y tornillería.
+2. [Piezas a imprimir en 3D](docs/3d-printing.md) — suite paramétrica, los 33 STLs y tornillería.
 3. [Cableado y montaje](docs/installation.md) — esquemas seguros (fusible, Vref, VIO 3.3 V), montaje y calibración.
 4. [Firmware y configuración](docs/configuration.md) — entornos PlatformIO, arquitectura v1.2.0, botones y seguridad.
 5. [Provisionamiento por BLE](docs/ble-provisioning.md) — servicio GATT, cifrado con passkey y catálogo de `op`.
@@ -96,7 +96,7 @@ Tres formas de hablar con el nodo:
 
 - [x] Firmware ESP32 v1.2.0 con servidor web, REST, WebSocket autenticado, MQTT TLS, HA Auto-Discovery y OTA.
 - [x] Soporte multi-placa (DevKit, S3, C3, D1 Mini, XIAO C3) y multi-driver (TMC2209, TMC2208, A4988, DRV8825, ULN2003, DC H-Bridge).
-- [x] Suite paramétrica OpenSCAD con 28 STLs verificados y sistema universal de doble cola de milano.
+- [x] Suite paramétrica OpenSCAD con 33 STLs auditados (tapa + guía 360° en dos piezas, ESP32-S3) y doble cola de milano.
 - [x] Interfaz web embebida (calibración manual 0/100 %, favoritas, horarios, brillo LED, seguridad).
 - [x] Provisionamiento por **BLE GATT** + companion app Web Bluetooth.
 - [x] Sincronización **NTP** (TZ POSIX / DST) y programador horario interno (8 reglas semanales).

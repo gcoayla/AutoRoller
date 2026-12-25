@@ -207,45 +207,39 @@ Detalles en [`docs/ble-provisioning.md`](ble-provisioning.md).
    guarda. El nodo se conectará a tu WiFi y quedará accesible en
    `http://autoroller-salon.local`.
 
-## Paso 5 — Montaje físico (carcasa + tapa + doble cola de milano)
+## Paso 5 — Montaje físico (carcasa + tapa plana + guía 360° + doble cola de milano)
 
-1. **Valida tu cadena** con `calibration_chain_gauge.stl` y elige la rueda
-   correcta (ver [`docs/3d-printing.md`](3d-printing.md)).
-2. **Montaje izquierdo o derecho**: comprueba por qué lado cae la cadena del
-   estor. Puedes colgar el AutoRoller tanto a la **izquierda** como a la
-   **derecha**; si el sentido queda invertido respecto a las flechas, activa
-   **"Invertir dirección"** (`invert_direction: true`) en software en lugar de
-   recablear bobinas.
-3. **Inserta 4 insertos térmicos M3** (`Ø4.1 × 6 mm`) en las 4 esquinas de
-   `body_*.stl`.
-4. **Atornilla el motor a la tapa frontal (`cover_*.stl`, placa de `3.5 mm`)**:
-   - **NEMA 17**: 4× **`M3 × 8 mm` avellanados**. *No uses `M3 × 25 mm`*: hacen
-     tope y dañan la rosca de `4.5 mm` del motor.
-   - **28BYJ-48**: 2× `M3 × 6 mm` avellanados.
-   - **JGA25-370**: 2× `M3 × 6 mm` avellanados.
-5. **Coloca la electrónica** en la bahía inferior del cuerpo (ESP32, driver,
-   buck, condensador `100 µF`, fusible `1.5 A`, jack DC `Ø8.2 mm`, 2 pulsadores
-   `12 mm`, LED en `led_diffuser.stl` con resistencia de 330 Ω).
-6. **Desliza el motor en la cuna** y cierra la tapa con 4× **`M3 × 8 mm`**.
-7. **Monta la rueda dentada (`bead_wheel_*.stl`)** sobre el eje del motor:
-   - Coloca la **tuerca hexagonal M3 cautiva** en la ranura lateral/superior del
-     collarín.
-   - Alinea el plano del eje (D-flat) y aprieta el **prisionero `M3 × 6 mm`**
-     con llave Allen a través del puerto superior de `Ø4.6 mm` de la guía.
-   - *(Para 28BYJ-48 doble plano o DC 6 mm D-flat, usa la rueda dedicada.)*
-8. **Fija el soporte universal al marco / pared**:
-   - **VHB** (`mounting_bracket_vhb.stl`): limpia con alcohol isopropílico,
-     presiona 30 s y **espera 1 hora** (ideal 24 h para máxima adherencia) antes
-     de cargar el módulo.
-   - **Tornillos** (`mounting_bracket_screw.stl`): 2× tornillos `M4` en las
-     ranuras verticales de `14 mm` (permiten tensar la cadena hacia abajo).
-   - **Sin taladros ni pegamento** (`mounting_bracket_clamp.stl`): mordaza de
-     `12–28 mm` con perno `M4 × 25` y tuerca cautiva.
-   - Si necesitas separar la carcasa del marco, añade `wall_spacer_5mm.stl`.
-9. **Cuelga la carcasa** deslizándola por la doble cola de milano hasta el tope
-   inferior e introduce la cadena de bolitas por las ranuras tangentes
-   inferiores (opcional: añade `chain_tensioner.stl` abajo para mantener la
-   tensión).
+1. **Valida tu cadena** con [`calibration_chain_gauge.stl`](../3d-models/stl/calibration_chain_gauge.stl) (4 pocillos con `+0.35 mm` y peines de 6 bolitas) y elige la rueda y guía `shroud_chain*.stl` correctas (ver [`docs/3d-printing.md`](3d-printing.md)).
+2. **Montaje izquierdo o derecho**: comprueba por qué lado cae la cadena del estor. Puedes colgar el AutoRoller tanto a la **izquierda** como a la **derecha**; si el sentido queda invertido respecto a las flechas, activa **"Invertir dirección"** (`invert_direction: true`) en software en lugar de recablear bobinas.
+3. **Inserta 4 insertos roscados M3 por calor** (**`Ø4.1 × 8.0 mm`**) en las 4 esquinas de `body_*.stl` (pared radial `>= 2.15 mm` en 360°).
+4. **Prepara la tapa plana (`cover_*.stl`, `3.6 mm`)**:
+   - Inserta [`led_diffuser.stl`](../3d-models/stl/led_diffuser.stl) **desde el interior (cara trasera)** hasta que la lengüeta elástica `Ø5.25 mm` encaje en la ventana frontal `Ø5.2 mm` (la copa colectora `ID 7.45 / OD 9.80 mm` admite **WS2812B 5050**, **5 mm DIP** y **3 mm DIP**).
+   - Coloca las **2 tuercas hexagonales M3 (DIN 934)** en los alojamientos cautivos de la cara trasera (`±24.8 mm` para `shroud_chain10`/`shroud_chain3`, o `±27.5 mm` para `shroud_chain6`).
+5. **Coloca la electrónica** en la bahía inferior del cuerpo:
+   - Placa MCU: ESP32 DevKit, **ESP32-S3 DevKitC-1** (carcasa nativa `body_nema17_34mm_esp32_s3.stl` con ranura dual USB-C `26.0 mm`) o ESP32-C3 SuperMini.
+   - Driver: bahía dedicada `StepStick` (`20×24 mm`), `ULN2003` ranurado X+Y, o bahía DC de `25.6 mm` interior (`TB6612`/`DRV8833`/`MX1508`).
+   - Buck **Mini-360 o MP1584EN** (cuna dual anidada a `>= 25.9 mm`), condensador `100 µF / 35 V`, fusible `1.5 A`, jack DC de panel `5.5×2.1 mm` (`Ø8.5 mm` o `Ø11.5 mm` DC-022 con `-D 'barrel_jack_d=11.5'`).
+   - 2 pulsadores `PBS-110` (`Ø12.5 mm`, a `Z = body_d - 11.0 mm`, librando disipadores TMC2209 de `12 mm` por `+1.8 mm` y ULN2003+JST-XH por `+2.9 mm`).
+   - LED de estado bajo la copa de `led_diffuser.stl` (con resistencia `330 Ω` si es WS2812B).
+6. **Atornilla el motor a la tapa plana de `3.6 mm` (`cover_*.stl`)** (sin guía integrada: acceso 100 % libre):
+   - **NEMA 17**: 4× **`M3 × 8 mm` cabeza avellanada a 90°** (`31.0 × 31.0 mm`, boss `Ø22.8 mm`). *No uses `M3 × 25 mm`*: hacen tope y dañan la rosca de `4.5 mm` del motor.
+   - **28BYJ-48**: encaja el motor en el bolsillo trasero rebajado `2.0 mm` (asiento de **`1.6 mm`** → expone **`8.4 mm`** de eje) y fíjalo con **2× `M3 × 8 mm` avellanados a 90°** + 2 tuercas M3 (`±17.5 mm`).
+   - **JGA25-370**: encaja la reductora en el bolsillo trasero rebajado `Ø26.0 × 1.8 mm` (asiento de **`1.8 mm`** → expone **`10.2 mm`** de eje) y fíjala con **2–6× `M3 × 8 mm` avellanados a 90°** en el círculo `Ø17.0 mm` (6 taladros `Ø3.4 mm`; comprueba la profundidad roscada de tu reductora).
+7. **Desliza el motor en la cuna del cuerpo** (pasando los cables por la ranura centrada de `22 mm` del tabique) y cierra la tapa con **4× `M3 × 8 mm` cabeza avellanada a 90°** (el labio perimetral de `1.4 mm` incluye muesca de alivio para las tuercas M12 de los pulsadores).
+8. **Monta la rueda dentada (`bead_wheel_*.stl`)** sobre el eje del motor:
+   - Coloca la **tuerca hexagonal M3 (DIN 934) cautiva** en la ranura del collarín.
+   - **Ejes cortos (`28BYJ-48` y `JGA25-370`)**: instala la rueda **invertida 180°, con el collarín hacia el motor (*collar-first*)**, apoyando el resalte axial de **`0.8 mm`** contra la tapa (`bead_wheel_4.5mm_dc6mm.stl` añade cajera `Ø7.6 × 0.8 mm` que libra el casquillo de bronce `Ø7.0 × 2.0 mm` del JGA25). Así el prisionero M3 queda a solo **`3.70–3.95 mm`** de la tapa, mordiendo con firmeza el plano del eje.
+   - **NEMA 17**: funciona tanto *collar-first* como normal.
+   - Alinea el plano del eje (D-flat / doble plano) y aprieta el **prisionero `M3 × 6 mm`** con llave Allen cómodamente (antes de montar la guía).
+9. **Coloca la cadena y atornilla la guía circular 360° (`shroud_chain*.stl`)**:
+   - Pasa la cadena de bolitas sobre la rueda y desliza la guía (`shroud_chain10.stl`, `shroud_chain6.stl` o `shroud_chain3.stl`).
+   - Fíjala desde el frente con **2× `M3 × 8 mm`** (o `M3 × 10 mm`) hacia las tuercas M3 cautivas en la cara trasera de la tapa.
+10. **Fija el soporte universal al marco / pared**:
+    - **VHB** (`mounting_bracket_vhb.stl`): limpia con alcohol isopropílico, presiona 30 s y **espera 1 hora** (ideal 24 h para máxima adherencia) antes de cargar el módulo.
+    - **Tornillos** (`mounting_bracket_screw.stl`): 2× tornillos **`M4` cabeza avellanada 90° (ISO 10642 / DIN 965)** en las ranuras verticales de `14 mm` (`9.4 × 2.8 mm`, permiten tensar la cadena hacia abajo).
+    - **Sin taladros ni pegamento** (`mounting_bracket_clamp.stl`): inserta la tuerca M4 cautiva (ranura `7.45 mm` + retén `0.30 mm`), encaja a presión **`clamp_pad.stl`** en la punta del perno **`M4 × 40 mm`** y aprieta sobre marcos de **`6.0–28.5 mm`**.
+    - Si necesitas separar la carcasa del marco, añade `wall_spacer_5mm.stl` (centro sólido para máxima superficie VHB).
+11. **Cuelga la carcasa** deslizándola por la doble cola de milano hasta el tope inferior (opcional: añade `chain_tensioner.stl` abajo para mantener la tensión y `cable_clip.stl` para sujetar el cable DC).
 
 ## Paso 6 — Calibración del recorrido
 

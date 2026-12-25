@@ -1,8 +1,10 @@
 // mounting_brackets.scad — Universal quick-release twin-dovetail mounting system.
 //
-// All brackets share the exact twin male dovetail geometry from autoroller_lib.scad
-// and mate with EVERY chain_driver_body variant (0.30 mm sliding flank clearance,
-// 0.25 mm roof clearance, bottom stop lip, 45-deg blind-entry lead-in chamfer).
+// All brackets share the exact twin male dovetail geometry from autoroller_lib.scad:
+//   - 0.30 mm exact perpendicular sliding flank clearance (0.42 mm X)
+//   - 0.55 mm roof bridge clearance (2.95 mm rail in 3.50 mm slot)
+//   - 2.2 mm bottom stop lip, 1.4 mm x 45° blind-entry lead-in chamfer
+//   - Flush bottom margin (y_start = -37.6 mm -> stop lip flush w/ Y = -40.0 edge!)
 //
 // Every variant prints flat on build plate Z = 0 with ZERO supports!
 
@@ -10,151 +12,163 @@ use <autoroller_lib.scad>;
 
 /* [Bracket Selection] */
 // Which mounting part to render
-variant = "vhb"; // [vhb:3M VHB adhesive plate (56x80mm), screw:Wall screw mount w/ 14mm M4 slots, clamp:Tool-free C-clamp (12-28mm jaw), spacer_5mm:5mm depth alignment shim]
+variant = "vhb"; // [vhb:3M VHB adhesive plate (50x80mm), screw:Wall screw mount w/ true 90° M4 V-CSK slots, clamp:Tool-free C-clamp (6.0-28.5mm jaw), spacer_5mm:Solid-center 5mm depth alignment shim, clamp_pad:Snap-on protective M4 bolt tip cap]
 
 /* [Quality] */
 $fn = 64;
 
-eps = ar_eps();
+ov = ar_cut_ov();
 
-// ---- 1. 3M VHB Adhesive Backplate (56 x 80 mm) ---------------------------
+// ---- 1. 3M VHB Adhesive Backplate (50 x 80 mm) ---------------------------
+// Flush behind ALL enclosure bodies (smallest body is 56 mm wide -> zero overhang!)
 module bracket_vhb() {
-    w       = 56.0;
+    w       = 50.0;
     h       = 80.0;
     plate_t = 4.0;
     cr      = 4.0;
-    rail_l  = dt_rail_len();      // 39.7 mm
-    y_start = -18.0;              // Stop lip at -20..-18, rails at -18..+21.7
+    rail_l  = dt_rail_len();  // 39.5 mm
+    y_start = -37.6;          // Stop lip at -39.8..-37.6 (flush w/ Y = -40.0 bottom edge!)
 
     union() {
-        // Flat backplate for 3M VHB tape (chamfered top perimeter for sleek look)
         difference() {
             linear_extrude(height = plate_t, convexity = 6)
                 rounded_rect_2d(w, h, cr);
 
-            // Subtle alignment groove lines on front margins for centering tape
+            // Subtle alignment groove lines on top margins
             for (sx = [-1, 1])
-                translate([sx * 23.0, 0, plate_t])
-                    cube([0.8, h - 14, 0.8], center = true);
+                translate([sx * 21.0, 0, plate_t])
+                    cube([0.8, h - 14.0, 0.8], center = true);
         }
 
-        // Universal twin male dovetail rails + bottom stop lip
         twin_dovetail_male_rails(y_start = y_start, rail_len = rail_l,
                                  z_base = plate_t, with_stop_lip = true, lip_w = 38.0);
     }
 }
 
-// ---- 2. Wall/Frame Screw Mount w/ 2x 14 mm M4 Adjustment Slots -----------
+// ---- 2. Wall/Frame Screw Mount w/ True 90° V-CSK M4 Slots (68 x 80 mm) ---
+// 9.4 mm wide x 2.8 mm deep 90° V-countersunk slots seat 90° flathead M4 CSK
+// screws ONLY (ISO 10642 / DIN 965) flush below Z = plate_t and clear Ø10 mm bits!
 module bracket_screw() {
-    w       = 64.0;
+    w       = 68.0;
     h       = 80.0;
-    plate_t = 4.4;
+    plate_t = 5.2;
     cr      = 4.0;
     rail_l  = dt_rail_len();
-    y_start = -18.0;
-    slot_x  = 24.0;               // Clears twin rails (±16.65 mm) with >3 mm margin
-    slot_cc = 14.0;               // 14 mm vertical travel for fine chain tensioning
+    y_start = -37.6;
+    slot_x  = 25.5;           // Inner CSK edge 20.8 mm clears stop lip (±19.0) & rails (±16.63)
+    slot_cc = 14.0;           // 14 mm vertical travel for fine chain tensioning
 
     union() {
         difference() {
             linear_extrude(height = plate_t, convexity = 6)
                 rounded_rect_2d(w, h, cr);
 
-            // 2x vertical 14 mm M4 thru-slots with flush countersink pocket
             for (sx = [-1, 1]) {
-                // M4 shank slot (4.4 mm wide)
-                translate([sx * slot_x, 0, -eps])
-                    linear_extrude(height = plate_t + 2 * eps, convexity = 6)
+                // M4 shank thru-slot (4.4 mm wide)
+                translate([sx * slot_x, 0, -ov])
+                    linear_extrude(height = plate_t + 2 * ov, convexity = 6)
                         slot_y_2d(slot_cc, 4.4);
 
-                // Flush countersunk slot (8.6 mm wide x 2.2 mm deep on front face)
-                // Keeps M4 flathead screw heads completely below body backplate (Z=0)!
-                translate([sx * slot_x, 0, plate_t - 2.2])
-                    linear_extrude(height = 2.2 + eps, convexity = 6)
-                        slot_y_2d(slot_cc, 8.6);
+                // True 90° V-countersunk taper: 4.4 mm @ Z = 2.4 -> 9.4 mm @ Z = 4.9 (2.5 mm tall)
+                hull() {
+                    for (sy = [-1, 1])
+                        translate([sx * slot_x, sy * slot_cc / 2, plate_t - 2.8])
+                            cylinder(h = 2.5, d1 = 4.4, d2 = 9.4, $fn = 36);
+                }
+                // Upper 0.3 mm vertical rim pocket (total CSK depth = 2.8 mm @ 9.4 mm wide)
+                translate([sx * slot_x, 0, plate_t - 0.3])
+                    linear_extrude(height = 0.3 + ov, convexity = 6)
+                        slot_y_2d(slot_cc, 9.4);
             }
         }
 
-        // Universal twin male dovetail rails + bottom stop lip
         twin_dovetail_male_rails(y_start = y_start, rail_len = rail_l,
                                  z_base = plate_t, with_stop_lip = true, lip_w = 38.0);
     }
 }
 
-// ---- 3. Tool-Free C-Clamp Bracket (12-28 mm Jaw Opening) -----------------
-// Oriented on its side so BOTH the C-profile bending fibers AND the twin
-// 45-deg dovetail flanks print continuously & 100% support-free on Z = 0!
-// Vertical on window jamb = +Z axis. Jaw clamps horizontally across frame thickness.
+// ---- 3. Tool-Free C-Clamp Bracket (6.0 - 28.5 mm w/ M4 x 40 mm + clamp_pad) -
+// Side-insertion captive M4 hex nut slot with 2.0 mm front retention wall +
+// 0.30 mm snap-retention bump + 45° teardrop nut ceiling + 45° teardrop M4 bolt bore.
+// Prints on its side on Z = 0 with 100% continuous bending fibers & ZERO overhangs!
 module bracket_clamp() {
-    clamp_h     = 44.0;   // Total Z height (2 mm stop lip + 39.7 mm rails + 2.3 mm top)
-    spine_t     = 6.5;    // Outer spine thickness (-X = -6.5 .. 0)
-    jaw_len     = 28.0;   // Jaw reach along +X
-    jaw_gap     = 29.0;   // Inner gap Y = 0 .. 29.0 (clamps 12-28 mm w/ M4x25 screw)
-    fixed_arm_t = 8.0;    // Top fixed jaw Y = 29 .. 37
-    clamp_arm_t = 11.0;   // Bottom threaded clamping arm Y = -11 .. 0
-    bolt_x      = 15.0;   // M4 clamping screw axis
-    bolt_z      = 22.0;   // Centered vertically along clamp height
-    nut_af      = 7.25;   // M4 DIN 934 hex nut across flats (+0.25 clearance)
+    clamp_h     = 44.0;   // 2.2 mm stop lip + 39.5 mm rails + 2.3 mm top
+    spine_t     = 6.5;    // Outer spine (-X = -6.5 .. 0)
+    jaw_len     = 30.0;   // Jaw reach along +X
+    jaw_gap     = 35.0;   // Inner gap Y = 0 .. 35.0 (M4 x 40 mm + pad clamps 6.0-28.5 mm!)
+    fixed_arm_t = 8.0;    // Top fixed jaw Y = 35 .. 43
+    clamp_arm_t = 12.0;   // Bottom arm Y = -12 .. 0 (2.0 wall + 3.6 nut + 6.4 solid backing)
+    bolt_x      = 16.0;   // M4 clamping bolt axis
+    bolt_z      = 22.0;   // Centered along clamp Z height
+    nut_af      = 7.45;   // DIN 934 M4 hex nut across flats (+0.45 clearance w/ 0.30 mm bump)
     nut_t       = 3.6;    // M4 hex nut thickness (+0.4 clearance)
+    nut_r       = (nut_af / 2) / cos(30); // 4.301 mm across corners
+    front_wall  = 2.0;    // Solid retention wall preventing nut from ever falling out!
+    nut_y_top   = -front_wall;            // -2.0
+    nut_y_bot   = -(front_wall + nut_t);  // -5.6
+    nut_y_ctr   = (nut_y_top + nut_y_bot) / 2;
 
-    // C-clamp cross-section in X-Y plane, extruded along Z = 0..clamp_h
     union() {
         difference() {
+            // Smooth 2 mm filleted C-profile (outer convex + inner concave corners) extruded along +Z
             linear_extrude(height = clamp_h, convexity = 10)
-                polygon([
-                    [-spine_t, -clamp_arm_t],
-                    [jaw_len,  -clamp_arm_t],
-                    [jaw_len,   -1.0],
-                    [jaw_len - 1.0, 0.0],
-                    [1.2,       0.0],
-                    [0.0,       1.2],
-                    [0.0,       jaw_gap - 1.2],
-                    [1.2,       jaw_gap],
-                    [jaw_len - 1.0, jaw_gap],
-                    [jaw_len,   jaw_gap + 1.0],
-                    [jaw_len,   jaw_gap + fixed_arm_t - 1.5],
-                    [jaw_len - 1.5, jaw_gap + fixed_arm_t],
-                    [-spine_t,  jaw_gap + fixed_arm_t]
-                ]);
+                offset(r = 2.0, $fn = 24)
+                    offset(delta = -2.0)
+                        offset(r = -2.0, $fn = 24)
+                            offset(delta = 2.0)
+                                polygon([
+                                    [-spine_t, -clamp_arm_t],
+                                    [jaw_len,  -clamp_arm_t],
+                                    [jaw_len,   0.0],
+                                    [0.0,       0.0],
+                                    [0.0,       jaw_gap],
+                                    [jaw_len,   jaw_gap],
+                                    [jaw_len,   jaw_gap + fixed_arm_t],
+                                    [-spine_t,  jaw_gap + fixed_arm_t]
+                                ]);
 
-            // M4 clamping bolt bore along Y through clamping arm
-            translate([bolt_x, -clamp_arm_t - eps, bolt_z])
+            // M4 clamping bolt bore along Y with 45° teardrop roof pointing +Z
+            translate([bolt_x, -clamp_arm_t - ov, bolt_z])
                 rotate([-90, 0, 0])
-                    cylinder(h = clamp_arm_t + 2 * eps, d = 4.4, $fn = 40);
+                    rotate([0, 0, 180])
+                        teardrop_cyl(clamp_arm_t + 2 * ov, 4.4, fn = 36);
 
-            // Captive M4 hex nut trap recessed on the INNER (+Y = 0) jaw face!
-            // Tightening bolt drives nut in -Y straight into 7.4 mm solid PETG backing.
-            translate([bolt_x, -nut_t / 2 + eps, bolt_z])
-                rotate([-90, 0, 0])
-                    rotate([0, 0, 30])
-                        cylinder(h = nut_t + eps, r = (nut_af / 2) / cos(30),
-                                 center = true, $fn = 6);
+            // Side-insertion captive M4 hex nut slot open from +X outer jaw face
+            // (retains 2.0 mm solid front wall along Y = -2.0..0.0 and 6.4 mm solid
+            // outer backing along Y = -12.0..-5.6, with 45° self-supporting teardrop roof!)
+            slot_x_start = bolt_x - nut_r;
+            slot_len_x   = (jaw_len + ov) - slot_x_start;
+            translate([slot_x_start, 0, bolt_z])
+                rotate([0, 90, 0])
+                    linear_extrude(height = slot_len_x, convexity = 4)
+                        polygon([
+                            [ nut_af / 2,         nut_y_bot], // Z = bolt_z - nut_af/2 (flat bottom)
+                            [ nut_af / 2,         nut_y_top],
+                            [-nut_af / 2,         nut_y_top], // Z = bolt_z + nut_af/2 (45° roof starts)
+                            [-(nut_af / 2 + nut_t / 2), nut_y_ctr], // Exact 45° apex in Y-Z plane!
+                            [-nut_af / 2,         nut_y_bot]
+                        ]);
 
-            // Shallow grip grooves on fixed jaw inner face to prevent slipping on vinyl/wood
+            // Shallow 45° V-grip grooves on fixed jaw inner face (zero overhang)
             for (gx = [6, 11, 16, 21])
                 translate([gx, jaw_gap - 0.1, clamp_h / 2])
                     rotate([0, 0, 45])
-                        cube([1.2, 1.2, clamp_h + 1], center = true);
+                        cube([1.2, 1.2, clamp_h + 2.0], center = true);
         }
 
-        // Reinforcing outer boss around M4 bolt head seat on bottom face
-        // Uses 45-deg lower ramp in -Z so it prints completely support-free!
-        difference() {
-            hull() {
-                translate([bolt_x, -clamp_arm_t - 2.2, bolt_z])
-                    rotate([-90, 0, 0])
-                        cylinder(h = 2.4, d = 12.0, $fn = 40);
-                translate([bolt_x, -clamp_arm_t - 0.1, bolt_z - 2.2])
-                    rotate([-90, 0, 0])
-                        cylinder(h = 0.2, d = 12.0, $fn = 40);
-            }
-            translate([bolt_x, -clamp_arm_t - 2.5, bolt_z])
-                rotate([-90, 0, 0])
-                    cylinder(h = 3.2, d = 4.4, $fn = 40);
-        }
+        // 0.30 mm snap-retention bump on bottom floor of nut slot near +X open end (0° overhang!)
+        translate([jaw_len - 3.2, nut_y_ctr, bolt_z - nut_af / 2])
+            rotate([90, 0, 0])
+                linear_extrude(height = nut_t + 0.4, center = true, convexity = 2)
+                    polygon([
+                        [-0.75, -0.30],
+                        [ 0.75, -0.30],
+                        [ 0.75,  0.00],
+                        [ 0.00,  0.30],
+                        [-0.75,  0.00]
+                    ]);
 
         // Universal twin male dovetail rails running vertically along +Z on outer spine (-X)
-        // Bottom stop lip rests directly on Z = 0 build plate!
         twin_dovetail_male_rails_z(y_center = jaw_gap / 2,
                                    z_start  = dt_stop_lip_h(),
                                    rail_len = dt_rail_len(),
@@ -164,32 +178,62 @@ module bracket_clamp() {
     }
 }
 
-// ---- 4. 5 mm Wall Depth Alignment Spacer Shim ----------------------------
-// Sits behind mounting_bracket_vhb or mounting_bracket_screw to offset wheel
-// plane outward by 5.0 mm to align cleanly with the hanging roller blind chain.
+// ---- 4. Solid-Center 5 mm Wall Depth Alignment Spacer Shim (68 x 80 mm) --
+// Matches mounting_bracket_screw M4 slots; solid center preserves 100% VHB area!
 module wall_spacer_5mm() {
-    w       = 64.0;
+    w       = 68.0;
     h       = 80.0;
     t       = 5.0;
     cr      = 4.0;
-    slot_x  = 24.0;
+    slot_x  = 25.5;
     slot_cc = 14.0;
 
     difference() {
         linear_extrude(height = t, convexity = 6)
             rounded_rect_2d(w, h, cr);
 
-        // Matching 2x vertical 14 mm M4 thru-slots for screw-mount compatibility
         for (sx = [-1, 1]) {
-            translate([sx * slot_x, 0, -eps])
-                linear_extrude(height = t + 2 * eps, convexity = 6)
+            translate([sx * slot_x, 0, -ov])
+                linear_extrude(height = t + 2 * ov, convexity = 6)
                     slot_y_2d(slot_cc, 4.4);
         }
+    }
+}
 
-        // Lightening / adhesive relief window centered inside (preserves full edge band)
-        translate([0, 0, -eps])
-            linear_extrude(height = t + 2 * eps, convexity = 6)
-                rounded_rect_2d(24.0, 44.0, 3.0);
+// ---- 5. Snap-On Protective Clamp Pad for M4 Bolt Tip ---------------------
+// Protects vinyl/aluminum/wood window frames from M4 clamping bolt mars.
+// Prints flat on protective pad face (Z = 0) with zero supports!
+module clamp_pad() {
+    pad_d    = 12.0;
+    pad_h    = 2.2;
+    collar_d = 7.6;   // 1.825 mm wall thickness
+    total_h  = 6.2;
+    bore_d   = 3.95;  // Snug interference grip over M4 bolt threads
+
+    difference() {
+        rotate_extrude(angle = 360, convexity = 6, $fn = 48)
+            polygon([
+                [0,                0],
+                [pad_d / 2 - 0.3,  0],
+                [pad_d / 2,        0.3],
+                [pad_d / 2,        pad_h],
+                [collar_d / 2 + 0.4, pad_h],
+                [collar_d / 2,     pad_h + 0.4],
+                [collar_d / 2,     total_h - 0.3],
+                [collar_d / 2 - 0.3, total_h],
+                [0,                total_h]
+            ]);
+
+        // Press-fit socket for M4 bolt tip + lead-in chamfer
+        translate([0, 0, pad_h])
+            cylinder(h = (total_h - pad_h) + ov, d = bore_d, $fn = 36);
+        translate([0, 0, total_h - 0.5])
+            cylinder(h = 0.5 + ov, d1 = bore_d, d2 = bore_d + 1.0, $fn = 36);
+
+        // 2x longitudinal flex slits running right down to Z = 2.2 mm pad floor
+        slit_h = (total_h + ov) - pad_h;
+        translate([0, 0, pad_h + slit_h / 2])
+            cube([collar_d + 2.0, 0.8, slit_h], center = true);
     }
 }
 
@@ -202,4 +246,6 @@ if (variant == "vhb") {
     bracket_clamp();
 } else if (variant == "spacer_5mm") {
     wall_spacer_5mm();
+} else if (variant == "clamp_pad") {
+    clamp_pad();
 }
