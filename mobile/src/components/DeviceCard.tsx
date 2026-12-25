@@ -23,7 +23,7 @@ export function DeviceCard({ device, status, online, onQuick }: Props) {
 
     return (
         <Pressable
-            onPress={() => router.push(`/device/${device.id}`)}
+            onPress={() => router.push({ pathname: '/device/[id]', params: { id: device.id } })}
             className="mb-3"
             android_ripple={{ color: 'rgba(255,255,255,0.05)' }}
         >
@@ -46,7 +46,7 @@ export function DeviceCard({ device, status, online, onQuick }: Props) {
                                         shadowRadius: 6,
                                     }}
                                 />
-                                <Text className="text-fg text-base font-semibold">
+                                <Text className="text-fg text-base font-semibold flex-shrink" numberOfLines={1}>
                                     {device.hostname}
                                 </Text>
                                 {device.favorite ? (
@@ -75,15 +75,17 @@ export function DeviceCard({ device, status, online, onQuick }: Props) {
                             <View
                                 className="h-full"
                                 style={{
-                                    width: `${pct}%`,
+                                    width: online === false ? '0%' : `${Math.max(0, Math.min(100, pct))}%`,
                                     backgroundColor: tint,
                                 }}
                             />
                         </View>
                         <View className="flex-row justify-between mt-1">
-                            <Text className="text-muted text-xs">{Math.round(pct)} % cerrada</Text>
                             <Text className="text-muted text-xs">
-                                {status?.calibrated ? 'Calibrada' : 'Sin calibrar'}
+                                {online === false ? 'Sin conexión' : `${Math.round(pct)} % cerrada`}
+                            </Text>
+                            <Text className="text-muted text-xs">
+                                {online === false ? '—' : status?.calibrated ? 'Calibrada' : 'Sin calibrar'}
                             </Text>
                         </View>
                     </View>

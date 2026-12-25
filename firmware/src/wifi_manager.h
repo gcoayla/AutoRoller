@@ -1,6 +1,7 @@
 // AutoRoller — gestor WiFi + portal cautivo
 // Si no hay credenciales guardadas, levanta un AP y un portal cautivo en
-// `http://192.168.4.1`. Una vez configurado, intenta conectarse y reintenta.
+// `http://192.168.4.1`. Una vez configurado, intenta conectarse y reintenta
+// periódicamente incluso si cayó en portal por un reinicio del router.
 
 #pragma once
 
@@ -26,11 +27,13 @@ String currentIP();
 String currentSSID();
 String hostname();
 
-// Fuerza entrar al portal en el siguiente loop (botón "olvidar wifi" en la web).
+// Fuerza entrar al portal en el siguiente loop (botón / API).
 void forcePortal();
 
-// Aplica las credenciales recién guardadas: cierra cualquier sesión actual y
-// vuelve a intentar conectar como STA. Útil tras provisionamiento BLE.
+// Asegura modo WIFI_AP_STA durante un escaneo si estamos en PORTAL.
+void prepareForScan();
+
+// Aplica las credenciales/hostname recién guardados (no bloquea el caller).
 void reconfigureFromSettings(const storage::Settings& settings);
 
 }  // namespace netcfg

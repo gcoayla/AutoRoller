@@ -9,13 +9,13 @@ export type DeviceState =
     | 'fault'
     | 'unknown';
 
-// Lo que persistimos en Zustand para cada nodo.
+// Lo que persistimos en Zustand para cada nodo (apiToken vive en SecureStore).
 export type SavedDevice = {
     id: string;             // UUID local
     hostname: string;       // se actualiza si cambia
     ip?: string;            // última IP conocida (mDNS o BLE info)
     bleId?: string;         // address BLE para reconectar
-    apiToken?: string;      // token para auth HTTP (vacío = sin auth)
+    apiToken?: string;      // token para auth HTTP (en memoria; persistido en SecureStore)
     roomId?: string;        // habitación a la que pertenece (opcional)
     addedAt: number;
     favorite?: boolean;
@@ -69,33 +69,59 @@ export type DeviceStatus = {
     ble_conn?: boolean;
     time?: string;
     uptime_s?: number;
+    auth_required?: boolean;
+    hw_board?: string;
+    hw_driver?: string;
+    hw_led?: string | boolean;
+    hw_buttons?: string | boolean;
+    hw_endstops?: string | boolean;
 };
 
 export type DeviceConfig = {
     hostname?: string;
     wifi_ssid?: string;
     wifi_password?: string;
+    wifi_password_set?: boolean;
+    clear_wifi_password?: boolean;
     mqtt_enabled?: boolean;
+    mqtt_tls?: boolean;
     mqtt_host?: string;
     mqtt_port?: number;
     mqtt_user?: string;
     mqtt_password?: string;
+    mqtt_password_set?: boolean;
+    clear_mqtt_password?: boolean;
     mqtt_base_topic?: string;
     invert_direction?: boolean;
     max_speed_hz?: number;
     accel_hz_per_s?: number;
+    hold_torque?: boolean;
+    led_brightness?: number;
     use_endstops?: boolean;
     /** 0 = chain_puller (no invasivo), 1 = in_tube (invasivo) */
     mechanism_type?: number;
     ble_enabled?: boolean;
     ble_policy?: number;
     ble_passkey?: number;
+    ble_passkey_set?: boolean;
     ntp_enabled?: boolean;
     ntp_server?: string;
     timezone?: string;
     api_token?: string;
+    api_token_set?: boolean;
+    clear_api_token?: boolean;
     limit_open?: number;
     limit_close?: number;
+    hw_board?: string;
+    hw_driver?: string;
+    hw_led?: string | boolean;
+    hw_buttons?: string | boolean;
+    hw_endstops?: string | boolean;
+};
+
+export type SetConfigResponse = {
+    ok: boolean;
+    reboot_required?: boolean;
 };
 
 export type Schedule = {

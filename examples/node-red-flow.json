@@ -4,19 +4,121 @@
         "type": "tab",
         "label": "AutoRoller",
         "disabled": false,
-        "info": "Flujo de ejemplo de Node-RED para controlar AutoRoller vía HTTP."
+        "info": "Flujo de ejemplo de Node-RED para controlar AutoRoller v1.2.0 vía HTTP.\n\nHost: usa http://autoroller-salon.local (o sustituye por la IP fija del nodo si tu red no resuelve mDNS).\n\nAuth: define la variable de entorno AUTOROLLER_TOKEN en Node-RED; el nodo 'Añadir X-AutoRoller-Token' la inyectará en cada petición si está presente."
+    },
+    {
+        "id": "fn-auth-headers",
+        "type": "function",
+        "z": "tab-autoroller",
+        "name": "Añadir X-AutoRoller-Token",
+        "func": "const token = env.get('AUTOROLLER_TOKEN');\nmsg.headers = Object.assign({}, msg.headers || {});\nif (token) {\n    msg.headers['X-AutoRoller-Token'] = token;\n}\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "x": 380,
+        "y": 180,
+        "wires": [["switch-action"]]
+    },
+    {
+        "id": "switch-action",
+        "type": "switch",
+        "z": "tab-autoroller",
+        "name": "Rutar acción",
+        "property": "action",
+        "propertyType": "msg",
+        "rules": [
+            { "t": "eq", "v": "open", "vt": "str" },
+            { "t": "eq", "v": "close", "vt": "str" },
+            { "t": "eq", "v": "stop", "vt": "str" },
+            { "t": "eq", "v": "set50", "vt": "str" },
+            { "t": "eq", "v": "status", "vt": "str" }
+        ],
+        "checkall": "true",
+        "repair": false,
+        "outputs": 5,
+        "x": 600,
+        "y": 180,
+        "wires": [
+            ["http-open"],
+            ["http-close"],
+            ["http-stop"],
+            ["http-set-50"],
+            ["http-status"]
+        ]
     },
     {
         "id": "inject-open",
         "type": "inject",
         "z": "tab-autoroller",
         "name": "Subir cortina",
-        "props": [{ "p": "payload" }],
+        "props": [
+            { "p": "payload" },
+            { "p": "action", "v": "open", "vt": "str" }
+        ],
         "payload": "",
         "payloadType": "str",
         "x": 140,
-        "y": 80,
-        "wires": [["http-open"]]
+        "y": 60,
+        "wires": [["fn-auth-headers"]]
+    },
+    {
+        "id": "inject-close",
+        "type": "inject",
+        "z": "tab-autoroller",
+        "name": "Bajar cortina",
+        "props": [
+            { "p": "payload" },
+            { "p": "action", "v": "close", "vt": "str" }
+        ],
+        "payload": "",
+        "payloadType": "str",
+        "x": 140,
+        "y": 120,
+        "wires": [["fn-auth-headers"]]
+    },
+    {
+        "id": "inject-stop",
+        "type": "inject",
+        "z": "tab-autoroller",
+        "name": "Parar cortina",
+        "props": [
+            { "p": "payload" },
+            { "p": "action", "v": "stop", "vt": "str" }
+        ],
+        "payload": "",
+        "payloadType": "str",
+        "x": 140,
+        "y": 180,
+        "wires": [["fn-auth-headers"]]
+    },
+    {
+        "id": "inject-set-50",
+        "type": "inject",
+        "z": "tab-autoroller",
+        "name": "Ir al 50%",
+        "props": [
+            { "p": "payload" },
+            { "p": "action", "v": "set50", "vt": "str" }
+        ],
+        "payload": "",
+        "payloadType": "str",
+        "x": 140,
+        "y": 240,
+        "wires": [["fn-auth-headers"]]
+    },
+    {
+        "id": "inject-status",
+        "type": "inject",
+        "z": "tab-autoroller",
+        "name": "Leer estado",
+        "props": [
+            { "p": "payload" },
+            { "p": "action", "v": "status", "vt": "str" }
+        ],
+        "payload": "",
+        "payloadType": "str",
+        "x": 140,
+        "y": 300,
+        "wires": [["fn-auth-headers"]]
     },
     {
         "id": "http-open",
@@ -24,23 +126,11 @@
         "z": "tab-autoroller",
         "name": "POST /api/open",
         "method": "POST",
-        "ret": "txt",
+        "ret": "obj",
         "url": "http://autoroller-salon.local/api/open",
-        "x": 360,
-        "y": 80,
+        "x": 830,
+        "y": 60,
         "wires": [["debug-out"]]
-    },
-    {
-        "id": "inject-close",
-        "type": "inject",
-        "z": "tab-autoroller",
-        "name": "Bajar cortina",
-        "props": [{ "p": "payload" }],
-        "payload": "",
-        "payloadType": "str",
-        "x": 140,
-        "y": 140,
-        "wires": [["http-close"]]
     },
     {
         "id": "http-close",
@@ -48,11 +138,64 @@
         "z": "tab-autoroller",
         "name": "POST /api/close",
         "method": "POST",
-        "ret": "txt",
+        "ret": "obj",
         "url": "http://autoroller-salon.local/api/close",
-        "x": 360,
-        "y": 140,
+        "x": 830,
+        "y": 120,
         "wires": [["debug-out"]]
+    },
+    {
+        "id": "http-stop",
+        "type": "http request",
+        "z": "tab-autoroller",
+        "name": "POST /api/stop",
+        "method": "POST",
+        "ret": "obj",
+        "url": "http://autoroller-salon.local/api/stop",
+        "x": 830,
+        "y": 180,
+        "wires": [["debug-out"]]
+    },
+    {
+        "id": "http-set-50",
+        "type": "http request",
+        "z": "tab-autoroller",
+        "name": "POST /api/set?value=50",
+        "method": "POST",
+        "ret": "obj",
+        "url": "http://autoroller-salon.local/api/set?value=50",
+        "x": 850,
+        "y": 240,
+        "wires": [["debug-out"]]
+    },
+    {
+        "id": "http-status",
+        "type": "http request",
+        "z": "tab-autoroller",
+        "name": "GET /api/status",
+        "method": "GET",
+        "ret": "obj",
+        "url": "http://autoroller-salon.local/api/status",
+        "x": 830,
+        "y": 300,
+        "wires": [["debug-out"]]
+    },
+    {
+        "id": "catch-errors",
+        "type": "catch",
+        "z": "tab-autoroller",
+        "name": "Capturar errores",
+        "scope": [
+            "http-open",
+            "http-close",
+            "http-stop",
+            "http-set-50",
+            "http-status"
+        ],
+        "uncaught": false,
+        "x": 830,
+        "y": 380,
+        "wires": [["debug-error"]]
     },
     {
         "id": "debug-out",
@@ -64,8 +207,22 @@
         "console": false,
         "tostatus": false,
         "complete": "payload",
-        "x": 600,
-        "y": 110,
+        "x": 1080,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "debug-error",
+        "type": "debug",
+        "z": "tab-autoroller",
+        "name": "error HTTP",
+        "active": true,
+        "tosidebar": true,
+        "console": true,
+        "tostatus": false,
+        "complete": "error",
+        "x": 1080,
+        "y": 380,
         "wires": []
     }
 ]

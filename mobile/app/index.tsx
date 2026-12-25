@@ -158,48 +158,48 @@ export default function HomeScreen() {
                 </View>
 
                 {/* Presets en chips horizontales */}
-                {presets.length > 0 ? (
-                    <View className="mb-4">
-                        <View className="flex-row items-center justify-between mb-2">
-                            <Text className="text-muted text-xs uppercase tracking-widest">
-                                Escenas rápidas
+                <View className="mb-4">
+                    <View className="flex-row items-center justify-between mb-2">
+                        <Text className="text-muted text-xs uppercase tracking-widest">
+                            Escenas rápidas
+                        </Text>
+                        <Pressable onPress={() => router.push('/presets')} android_ripple={{ color: 'rgba(255,255,255,0.05)' }}>
+                            <Text className="text-primary text-xs font-semibold">
+                                {presets.length > 0 ? 'Ver todas' : 'Gestionar'}
                             </Text>
-                            <Pressable onPress={() => router.push('/presets')} android_ripple={{ color: 'rgba(255,255,255,0.05)' }}>
-                                <Text className="text-primary text-xs font-semibold">Ver todas</Text>
-                            </Pressable>
-                        </View>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                            <View className="flex-row gap-2">
-                                {presets.map((p) => (
-                                    <Pressable
-                                        key={p.id}
-                                        onPress={() => applyPreset(p)}
-                                        android_ripple={{ color: 'rgba(255,255,255,0.05)' }}
-                                    >
-                                        <View className="flex-row items-center px-4 py-2.5 rounded-2xl border border-border" style={{ backgroundColor: 'rgba(255,255,255,0.03)' }}>
-                                            <Ionicons
-                                                name={(p.icon ?? 'albums-outline') as any}
-                                                size={16}
-                                                color={colors.primary}
-                                                style={{ marginRight: 8 }}
-                                            />
-                                            <Text className="text-fg text-sm font-semibold">{p.name}</Text>
-                                        </View>
-                                    </Pressable>
-                                ))}
+                        </Pressable>
+                    </View>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                        <View className="flex-row gap-2">
+                            {presets.map((p) => (
                                 <Pressable
-                                    onPress={() => router.push('/presets/new')}
+                                    key={p.id}
+                                    onPress={() => applyPreset(p)}
                                     android_ripple={{ color: 'rgba(255,255,255,0.05)' }}
                                 >
                                     <View className="flex-row items-center px-4 py-2.5 rounded-2xl border border-border" style={{ backgroundColor: 'rgba(255,255,255,0.03)' }}>
-                                        <Ionicons name="add" size={16} color={colors.muted} style={{ marginRight: 6 }} />
-                                        <Text className="text-muted text-sm font-semibold">Nuevo</Text>
+                                        <Ionicons
+                                            name={(p.icon ?? 'albums-outline') as any}
+                                            size={16}
+                                            color={colors.primary}
+                                            style={{ marginRight: 8 }}
+                                        />
+                                        <Text className="text-fg text-sm font-semibold">{p.name}</Text>
                                     </View>
                                 </Pressable>
-                            </View>
-                        </ScrollView>
-                    </View>
-                ) : null}
+                            ))}
+                            <Pressable
+                                onPress={() => router.push({ pathname: '/presets/[id]', params: { id: 'new' } })}
+                                android_ripple={{ color: 'rgba(255,255,255,0.05)' }}
+                            >
+                                <View className="flex-row items-center px-4 py-2.5 rounded-2xl border border-border" style={{ backgroundColor: 'rgba(255,255,255,0.03)' }}>
+                                    <Ionicons name="add" size={16} color={colors.muted} style={{ marginRight: 6 }} />
+                                    <Text className="text-muted text-sm font-semibold">Nuevo</Text>
+                                </View>
+                            </Pressable>
+                        </View>
+                    </ScrollView>
+                </View>
 
                 {/* Acciones de grupo globales */}
                 {devices.length > 1 ? (

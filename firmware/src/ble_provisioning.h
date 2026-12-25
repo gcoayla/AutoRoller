@@ -26,6 +26,7 @@ void loop();
 void stop();
 void start();             // re-arranca BLE si estaba apagado
 void notifyStatusChange();
+void clearAllBonds();
 
 bool isInitialized();
 bool isAdvertising();

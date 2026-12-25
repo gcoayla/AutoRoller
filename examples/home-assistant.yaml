@@ -3,51 +3,87 @@
 # Pega este bloque en tu `configuration.yaml` (o en un paquete dentro de
 # `packages/` si tienes esa estructura) y reinicia HA.
 #
-# Nota sobre auth: MQTT no se ve afectado por el `api_token` HTTP del nodo;
-# la autenticación de MQTT la gestiona tu broker (usuario/contraseña). Si
-# quieres usar la API HTTP en su lugar (rest_command), recuerda añadir el
-# header `Authorization: Bearer <token>` cuando hayas configurado uno.
+# ---------------------------------------------------------------------------
+# Auto-discovery nativo de Home Assistant (recomendado en v1.2.0)
+# ---------------------------------------------------------------------------
+# Cuando activas MQTT en el nodo AutoRoller, el firmware puede publicar
+# automáticamente los mensajes de MQTT Discovery de Home Assistant. Usa la
+# configuración manual de abajo sólo si prefieres declarar la entidad a mano
+# o personalizarla en tu YAML.
+#
+# ---------------------------------------------------------------------------
+# Seguridad MQTT (TLS + ACLs por dispositivo)
+# ---------------------------------------------------------------------------
+# * Activa `mqtt_tls: true` en el nodo y configura tu broker (Mosquitto) con
+#   TLS en el puerto 8883 siempre que sea posible.
+# * Crea un usuario distinto por nodo y aplica ACLs estrictas en Mosquitto,
+#   por ejemplo:
+#       user autoroller-salon
+#       topic read  autoroller/autoroller-salon/cmd/#
+#       topic write autoroller/autoroller-salon/state
+#       topic write autoroller/autoroller-salon/availability
+#       topic write homeassistant/cover/autoroller-salon/config
+# * Nota sobre HTTP: MQTT no usa `api_token`; si controlas el nodo por HTTP
+#   (`rest_command`), añade el header `X-AutoRoller-Token: <token>`.
+#
+# ---------------------------------------------------------------------------
+# Convención de porcentaje (IMPORTANTE)
+# ---------------------------------------------------------------------------
+# * AutoRoller:     0 = totalmente abierta (arriba), 100 = totalmente cerrada (abajo).
+# * Home Assistant: 100 = totalmente abierta,        0   = totalmente cerrada.
+# Por eso las plantillas invierten el valor con `100 - ...`.
 
 mqtt:
   cover:
     - name: "Cortina salón"
       unique_id: autoroller_salon
-      command_topic: "autoroller/salon/cmd/set"
-      set_position_topic: "autoroller/salon/cmd/set"
-      set_position_template: "{{ position }}"
-      position_topic: "autoroller/salon/state"
-      position_template: "{{ value_json.percent }}"
-      payload_open: "0"
-      payload_close: "100"
-      payload_stop: null
-      availability_topic: "autoroller/salon/availability"
+      command_topic: "autoroller/autoroller-salon/cmd/command"
+      payload_open: "OPEN"
+      payload_close: "CLOSE"
+      payload_stop: "STOP"
+      set_position_topic: "autoroller/autoroller-salon/cmd/set"
+      set_position_template: "{{ 100 - (position | int(0)) }}"
+      position_topic: "autoroller/autoroller-salon/state"
+      position_template: "{{ 100 - (value_json.percent | int(0)) }}"
+      state_topic: "autoroller/autoroller-salon/state"
+      # Mapea los estados del firmware (opening/closing/moving_up/moving_down/idle)
+      # a los estados estándar de `mqtt.cover` en Home Assistant.
+      value_template: >-
+        {% set s = value_json.state | default('idle') %}
+        {% set p = value_json.percent | int(0) %}
+        {% if s in ['moving_up', 'opening'] %}opening
+        {% elif s in ['moving_down', 'closing'] %}closing
+        {% elif s == 'idle' %}
+          {% if p <= 0 %}open{% elif p >= 100 %}closed{% else %}stopped{% endif %}
+        {% elif s in ['homing', 'calibrating'] %}opening
+        {% else %}stopped{% endif %}
+      availability_topic: "autoroller/autoroller-salon/availability"
       payload_available: "online"
       payload_not_available: "offline"
       device_class: shade
+      optimistic: false
 
-# Automatización de ejemplo: subir todas las cortinas al amanecer.
+# Automatizaciones de ejemplo (sintaxis moderna Home Assistant 2024.10+).
 automation:
   - alias: "Subir cortinas al amanecer"
-    trigger:
-      - platform: sun
+    triggers:
+      - trigger: sun
         event: sunrise
         offset: "+00:15:00"
-    action:
-      - service: mqtt.publish
-        data:
-          topic: "autoroller/salon/cmd/open"
-          payload: ""
-      - service: mqtt.publish
-        data:
-          topic: "autoroller/cocina/cmd/open"
-          payload: ""
+    actions:
+      - action: cover.open_cover
+        target:
+          entity_id:
+            - cover.cortina_salon
+            - cover.cortina_cocina
 
   - alias: "Bajar cortinas al ponerse el sol"
-    trigger:
-      - platform: sun
+    triggers:
+      - trigger: sun
         event: sunset
-    action:
-      - service: mqtt.publish
-        data:
-          topic: "autoroller/salon/cmd/close"
-          payload: ""
+    actions:
+      - action: cover.close_cover
+        target:
+          entity_id:
+            - cover.cortina_salon
+            - cover.cortina_cocina

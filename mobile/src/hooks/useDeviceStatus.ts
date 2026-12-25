@@ -7,7 +7,7 @@
 // El primer disparo del polling se escalona con un offset determinístico
 // por id para evitar avalanchas en la red doméstica si tienes muchos nodos.
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { apiFor, hostOf } from '@/lib/device-client';
 import type { DeviceStatus, SavedDevice } from '@/lib/types';
@@ -24,6 +24,14 @@ export function useDeviceStatus(device: SavedDevice, intervalMs = 2500) {
     const setOnline = useDevices((s) => s.setOnline);
     const update    = useDevices((s) => s.update);
 
+    // Refs para no desmontar/reconectar el WebSocket en cada cambio de metadatos
+    // (color, roomId, favorita, ip/hostname actualizados desde applyStatus, etc.).
+    const deviceRef = useRef(device);
+    deviceRef.current = device;
+
+    const callbacksRef = useRef({ setStatus, setOnline, update });
+    callbacksRef.current = { setStatus, setOnline, update };
+
     useEffect(() => {
         if (device.id === '__none__') return;
 
@@ -32,31 +40,34 @@ export function useDeviceStatus(device: SavedDevice, intervalMs = 2500) {
         let ws: WebSocket | null = null;
         let wsRetryTimer: ReturnType<typeof setTimeout> | null = null;
         let pollMode = false;
+        let authBlocked = false;
 
-        const client = apiFor(device);
-        const host = hostOf(device);
         const offset = hashOffset(device.id, intervalMs);
 
         const applyStatus = (st: DeviceStatus) => {
-            setStatus(device.id, st);
-            setOnline(device.id, true);
-            if (st.wifi_ip && st.wifi_ip !== device.ip) {
-                update(device.id, { ip: st.wifi_ip });
+            const cur = deviceRef.current;
+            const cbs = callbacksRef.current;
+            cbs.setStatus(cur.id, st);
+            cbs.setOnline(cur.id, true);
+            if (st.wifi_ip && st.wifi_ip !== '0.0.0.0' && st.wifi_ip !== cur.ip) {
+                cbs.update(cur.id, { ip: st.wifi_ip });
             }
-            if (st.device && st.device !== device.hostname) {
-                update(device.id, { hostname: st.device });
+            if (st.device && st.device !== cur.hostname) {
+                cbs.update(cur.id, { hostname: st.device });
             }
         };
 
         // --- WebSocket -----------------------------------------------------
         const connectWS = () => {
-            if (!alive) return;
+            if (!alive || authBlocked) return;
+            const cur = deviceRef.current;
+            const host = hostOf(cur);
             try {
                 // RN WebSocket no permite headers fiables en Android: pasamos
                 // el token como query string (el firmware lo lee igual que de
                 // los headers).
-                const tokenQS = device.apiToken
-                    ? `?token=${encodeURIComponent(device.apiToken)}`
+                const tokenQS = cur.apiToken
+                    ? `?token=${encodeURIComponent(cur.apiToken)}`
                     : '';
                 ws = new WebSocket(`ws://${host}/ws${tokenQS}`);
             } catch {
@@ -77,16 +88,22 @@ export function useDeviceStatus(device: SavedDevice, intervalMs = 2500) {
             ws.onerror = () => {
                 // ignoramos; onclose se encargará
             };
-            ws.onclose = () => {
+            ws.onclose = (ev) => {
                 if (!alive) return;
+                // Código 1008 = Policy Violation (token inválido/ausente): no
+                // reintentamos en bucle hasta que el usuario cambie `apiToken`.
+                if (ev?.code === 1008) {
+                    authBlocked = true;
+                    callbacksRef.current.setOnline(deviceRef.current.id, false);
+                    return;
+                }
                 if (!pollMode) {
-                    setOnline(device.id, false);
+                    callbacksRef.current.setOnline(deviceRef.current.id, false);
                     startPolling();
                 }
-                // intenta reabrir WS tras un poco
                 if (wsRetryTimer) clearTimeout(wsRetryTimer);
                 wsRetryTimer = setTimeout(() => {
-                    if (!alive) return;
+                    if (!alive || authBlocked) return;
                     connectWS();
                 }, 8000);
             };
@@ -96,27 +113,28 @@ export function useDeviceStatus(device: SavedDevice, intervalMs = 2500) {
         const tick = async () => {
             if (!alive) return;
             try {
-                const st = await client.status();
+                const st = await apiFor(deviceRef.current).status();
                 if (!alive) return;
                 applyStatus(st);
             } catch {
-                if (alive) setOnline(device.id, false);
+                // No pisar online=true si el WebSocket ya está abierto.
+                if (alive && (!ws || ws.readyState !== WebSocket.OPEN)) {
+                    callbacksRef.current.setOnline(deviceRef.current.id, false);
+                }
             } finally {
                 if (alive && pollMode) pollTimer = setTimeout(tick, intervalMs);
             }
         };
 
         const startPolling = () => {
-            if (pollMode) return;
+            if (pollMode || authBlocked) return;
             pollMode = true;
             pollTimer = setTimeout(tick, offset);
         };
 
-        // Empezamos por WS y dejamos el polling como red de seguridad.
         connectWS();
-        // Si el WS no se abre en 4s, arrancamos polling igual.
         const safetyNet = setTimeout(() => {
-            if (!alive) return;
+            if (!alive || authBlocked) return;
             if (!ws || ws.readyState !== WebSocket.OPEN) startPolling();
         }, 4000);
 
@@ -130,5 +148,5 @@ export function useDeviceStatus(device: SavedDevice, intervalMs = 2500) {
                 try { ws.close(); } catch {}
             }
         };
-    }, [device.id, device.ip, device.hostname, device.apiToken, intervalMs, setStatus, setOnline, update]);
+    }, [device.id, device.apiToken, intervalMs]);
 }

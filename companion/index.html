@@ -3,35 +3,40 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none';" />
     <title>AutoRoller — Companion (Web Bluetooth)</title>
     <style>
         :root {
             --bg: #0e1726; --card: #16213a; --fg: #e6ecf5; --muted: #8a98b3;
             --primary: #4ea1ff; --warn: #ffb04e; --danger: #ff5e6c; --ok: #57d68d;
-            --border: rgba(255,255,255,0.06);
+            --border: rgba(255,255,255,0.08);
         }
         * { box-sizing: border-box; }
         body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
                background: var(--bg); color: var(--fg); }
         header { padding: 18px 16px; border-bottom: 1px solid var(--border); }
         h1 { margin: 0; font-size: 20px; }
-        h2 { font-size: 14px; margin: 16px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-        main { max-width: 600px; margin: 0 auto; padding: 16px; }
+        h2 { font-size: 13px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+        main { max-width: 660px; margin: 0 auto; padding: 16px; }
         .card { background: var(--card); border: 1px solid var(--border);
                 border-radius: 12px; padding: 16px; margin-bottom: 12px; }
         button { appearance: none; border: 1px solid var(--border);
-                 background: rgba(255,255,255,0.04); color: var(--fg);
+                 background: rgba(255,255,255,0.05); color: var(--fg);
                  padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; }
         button.primary { background: var(--primary); color: #061226; border-color: transparent; }
+        button.warn    { background: rgba(255,176,78,0.14); color: var(--warn); border-color: rgba(255,176,78,0.35); }
         button.danger  { background: rgba(255,94,108,0.12); color: var(--danger); border-color: rgba(255,94,108,0.3); }
         button:disabled { opacity: 0.4; cursor: not-allowed; }
         .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-        input[type=text], input[type=password], input[type=number] {
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        input[type=text], input[type=password], input[type=number], select {
             width: 100%; padding: 10px; border-radius: 8px;
-            border: 1px solid var(--border); background: rgba(0,0,0,0.2);
-            color: var(--fg); font-size: 14px; margin: 4px 0;
+            border: 1px solid var(--border); background: rgba(0,0,0,0.22);
+            color: var(--fg); font-size: 14px; margin: 4px 0 8px;
         }
-        label { color: var(--muted); font-size: 12px; }
+        input[type=range] { width: 100%; margin: 8px 0; }
+        label { color: var(--muted); font-size: 12px; display: block; }
+        label.check { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; color: var(--fg); font-size: 13px; }
         .pill { display: inline-block; padding: 3px 9px; border-radius: 999px;
                 font-size: 12px; font-weight: 600; }
         .pill.ok    { background: rgba(87,214,141,.15);  color: var(--ok); }
@@ -39,12 +44,19 @@
         .pill.warn  { background: rgba(255,176,78,.15);  color: var(--warn); }
         .net { padding: 8px 10px; border-bottom: 1px solid var(--border);
                display: flex; justify-content: space-between; cursor: pointer; }
-        .net:hover { background: rgba(255,255,255,0.03); }
+        .net:hover { background: rgba(255,255,255,0.04); }
         .net small { color: var(--muted); }
-        pre { background: rgba(0,0,0,0.25); padding: 10px; border-radius: 8px;
-              overflow: auto; font-size: 12px; max-height: 200px; }
+        .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+        .stat { background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+        .stat span { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; }
+        .stat strong { font-size: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+        pre { background: rgba(0,0,0,0.28); padding: 10px; border-radius: 8px;
+              overflow: auto; font-size: 12px; max-height: 200px; white-space: pre-wrap; word-break: break-word; }
+        hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+        .hint { font-size: 12px; color: var(--muted); margin: 4px 0 8px; }
         .hidden { display: none; }
         .status-line { display: flex; justify-content: space-between; align-items: center; }
+        #reboot-banner { margin-top: 8px; }
     </style>
 </head>
 <body>
@@ -56,8 +68,8 @@
     </header>
     <main>
         <div class="card">
-            <p>Esta página usa <strong>Web Bluetooth</strong> para configurar tu nodo
-               AutoRoller la primera vez, sin pasar por su WiFi de aprovisionamiento.
+            <p>Esta página usa <strong>Web Bluetooth</strong> para configurar y controlar tu nodo
+               AutoRoller sin depender del WiFi de aprovisionamiento.
                Funciona en Chrome / Edge en Windows, macOS, Linux y Android.</p>
             <p class="row">
                 <button id="btn-connect" class="primary">Conectar nodo</button>
@@ -70,62 +82,162 @@
 
         <section id="panels" class="hidden">
             <div class="card">
+                <h2>Estado en vivo</h2>
+                <div class="stat-grid">
+                    <div class="stat"><span>Posición</span><strong id="st-percent">—</strong></div>
+                    <div class="stat"><span>Estado</span><strong id="st-state">—</strong></div>
+                    <div class="stat"><span>WiFi IP</span><strong id="st-ip">—</strong></div>
+                    <div class="stat"><span>SSID</span><strong id="st-ssid">—</strong></div>
+                    <div class="stat"><span>Calibrado</span><strong id="st-cal">—</strong></div>
+                    <div class="stat"><span>Hardware</span><strong id="st-hw">—</strong></div>
+                </div>
+                <div id="reboot-banner" class="pill warn hidden">
+                    Cambios guardados: reinicia el nodo para aplicarlos.
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>Control y calibración</h2>
+                <div class="row">
+                    <button id="btn-open">▲ Subir</button>
+                    <button id="btn-stop" class="warn">■ Parar</button>
+                    <button id="btn-close">▼ Bajar</button>
+                    <button id="btn-calibrate">Calibrar</button>
+                </div>
+                <hr />
+                <label for="pos-slider">Posición objetivo: <strong id="pos-label">0%</strong> (0 = abierta, 100 = cerrada)</label>
+                <div class="row">
+                    <input id="pos-slider" type="range" min="0" max="100" value="0" style="flex:1" />
+                    <button id="btn-pos-go" class="primary">Ir</button>
+                </div>
+                <hr />
+                <p class="hint">Calibración manual (mueve la cortina hasta el extremo físico antes de pulsar):</p>
+                <div class="row">
+                    <button id="btn-set-here-0">Marcar arriba (0%)</button>
+                    <button id="btn-set-max-here">Marcar abajo (100%)</button>
+                </div>
+            </div>
+
+            <div class="card">
                 <h2>Información del dispositivo</h2>
                 <pre id="info">—</pre>
             </div>
 
             <div class="card">
-                <h2>WiFi</h2>
+                <h2>WiFi y nombre</h2>
                 <button id="btn-scan">Buscar redes</button>
                 <div id="networks"></div>
                 <hr />
-                <label>SSID</label>
-                <input id="wifi_ssid" type="text" />
-                <label>Contraseña</label>
-                <input id="wifi_pass" type="password" />
-                <label>Hostname (mDNS)</label>
+                <label for="wifi_ssid">SSID</label>
+                <input id="wifi_ssid" type="text" autocomplete="off" />
+                <label for="wifi_pass">Contraseña (vacía = no cambiar si ya existe)</label>
+                <input id="wifi_pass" type="password" autocomplete="new-password" />
+                <label for="hostname">Hostname (mDNS)</label>
                 <input id="hostname" type="text" placeholder="autoroller-salon" />
                 <p class="row">
-                    <button id="btn-set-wifi" class="primary">Guardar y conectar</button>
+                    <button id="btn-set-wifi" class="primary">Guardar WiFi / Hostname</button>
                 </p>
             </div>
 
             <div class="card">
                 <h2>MQTT (opcional)</h2>
-                <label class="row"><input id="mqtt_enabled" type="checkbox" /> Activar MQTT</label>
-                <label>Host</label>
-                <input id="mqtt_host" type="text" placeholder="192.168.1.10" />
-                <label>Puerto</label>
-                <input id="mqtt_port" type="number" value="1883" />
-                <label>Usuario</label>
-                <input id="mqtt_user" type="text" />
-                <label>Contraseña</label>
-                <input id="mqtt_password" type="password" />
-                <label>Topic base</label>
+                <label class="check"><input id="mqtt_enabled" type="checkbox" /> Activar MQTT</label>
+                <label class="check"><input id="mqtt_tls" type="checkbox" /> Usar TLS</label>
+                <div class="grid-2">
+                    <div>
+                        <label for="mqtt_host">Host</label>
+                        <input id="mqtt_host" type="text" placeholder="192.168.1.10" />
+                    </div>
+                    <div>
+                        <label for="mqtt_port">Puerto</label>
+                        <input id="mqtt_port" type="number" min="1" max="65535" value="1883" />
+                    </div>
+                </div>
+                <label for="mqtt_base">Topic base</label>
                 <input id="mqtt_base" type="text" value="autoroller" />
+                <div class="grid-2">
+                    <div>
+                        <label for="mqtt_user">Usuario</label>
+                        <input id="mqtt_user" type="text" autocomplete="off" />
+                    </div>
+                    <div>
+                        <label for="mqtt_password">Contraseña (vacía = conservar)</label>
+                        <input id="mqtt_password" type="password" autocomplete="new-password" />
+                    </div>
+                </div>
                 <p class="row">
                     <button id="btn-set-mqtt" class="primary">Guardar MQTT</button>
                 </p>
             </div>
 
             <div class="card">
-                <h2>Hora / NTP</h2>
-                <label>Servidor NTP</label>
-                <input id="ntp_server" type="text" value="pool.ntp.org" />
-                <label>Zona horaria (POSIX)</label>
-                <input id="tz" type="text" value="CET-1CEST,M3.5.0/2,M10.5.0/3" />
+                <h2>Límites y hardware</h2>
+                <div class="grid-2">
+                    <div>
+                        <label for="limit_open">Tope abierto (%)</label>
+                        <input id="limit_open" type="number" min="0" max="99" value="0" />
+                    </div>
+                    <div>
+                        <label for="limit_close">Tope cerrado (%)</label>
+                        <input id="limit_close" type="number" min="1" max="100" value="100" />
+                    </div>
+                </div>
                 <p class="row">
-                    <button id="btn-set-time" class="primary">Guardar hora</button>
+                    <button id="btn-set-limits">Guardar límites</button>
+                </p>
+                <hr />
+                <label for="mechanism_type">Tipo de mecanismo</label>
+                <select id="mechanism_type">
+                    <option value="0">0 — Chain puller (no invasivo)</option>
+                    <option value="1">1 — In-tube (tubular)</option>
+                </select>
+                <label class="check"><input id="hold_torque" type="checkbox" /> Mantener par en reposo (hold_torque)</label>
+                <div>
+                    <label for="led_brightness">Brillo LED (0–255)</label>
+                    <input id="led_brightness" type="number" min="0" max="255" value="64" />
+                </div>
+                <p class="row">
+                    <button id="btn-set-motor">Guardar hardware</button>
                 </p>
             </div>
 
             <div class="card">
-                <h2>Control rápido</h2>
+                <h2>Seguridad</h2>
+                <label for="api_token">API Token HTTP (vacío = conservar; nunca se lee en claro)</label>
+                <input id="api_token" type="password" autocomplete="new-password" placeholder="Dejar vacío para no cambiar" />
                 <p class="row">
-                    <button id="btn-open">▲ Subir</button>
-                    <button id="btn-stop">■ Parar</button>
-                    <button id="btn-close">▼ Bajar</button>
-                    <button id="btn-calibrate">Calibrar</button>
+                    <button id="btn-set-token" class="primary">Guardar API Token</button>
+                </p>
+                <hr />
+                <div class="grid-2">
+                    <div>
+                        <label for="ble_policy">Política BLE</label>
+                        <select id="ble_policy">
+                            <option value="0">0 — Siempre activo</option>
+                            <option value="1">1 — Hasta conectar WiFi</option>
+                            <option value="2">2 — 5 minutos tras arranque</option>
+                            <option value="3">3 — Deshabilitado</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="ble_passkey">Passkey BLE (0 o 100000–999999)</label>
+                        <input id="ble_passkey" type="password" inputmode="numeric" placeholder="0 = sin PIN" autocomplete="new-password" />
+                    </div>
+                </div>
+                <p class="hint" id="ble-passkey-hint">Estado passkey: —</p>
+                <p class="row">
+                    <button id="btn-set-ble">Guardar política / passkey BLE</button>
+                </p>
+            </div>
+
+            <div class="card">
+                <h2>Hora / NTP</h2>
+                <label for="ntp_server">Servidor NTP</label>
+                <input id="ntp_server" type="text" value="pool.ntp.org" />
+                <label for="tz">Zona horaria (POSIX)</label>
+                <input id="tz" type="text" value="CET-1CEST,M3.5.0/2,M10.5.0/3" />
+                <p class="row">
+                    <button id="btn-set-time" class="primary">Guardar hora</button>
                 </p>
             </div>
 
@@ -150,15 +262,51 @@
     const CHR_REQUEST  = "5a6f7e10-1a0e-4b0f-bd54-aaaa00000002";
     const CHR_RESPONSE = "5a6f7e10-1a0e-4b0f-bd54-aaaa00000003";
     const CHR_STATUS   = "5a6f7e10-1a0e-4b0f-bd54-aaaa00000004";
+    const BLE_CHUNK_BYTES = 20;
 
-    let device, server, svc, reqChr, respChr, statChr;
+    let device = null, server = null, svc = null, reqChr = null, respChr = null, statChr = null;
     let respBuf = "";
+    let respDecoder = new TextDecoder("utf-8");
+    const statusDecoder = new TextDecoder("utf-8");
+    const encoder = new TextEncoder();
     const pending = [];
+    let configMeta = {};
 
     const $ = (id) => document.getElementById(id);
-    const log = (msg) => { $("log").textContent = (new Date().toLocaleTimeString() + "  " + msg + "\n" + $("log").textContent).slice(0, 4000); };
+    const log = (msg) => {
+        $("log").textContent = (new Date().toLocaleTimeString() + "  " + msg + "\n" + $("log").textContent).slice(0, 6000);
+    };
 
-    if (!navigator.bluetooth) { $("warn").classList.remove("hidden"); $("btn-connect").disabled = true; }
+    if (!navigator.bluetooth) {
+        $("warn").classList.remove("hidden");
+        $("btn-connect").disabled = true;
+    }
+
+    function markRebootNeeded(flag) {
+        $("reboot-banner").classList.toggle("hidden", !flag);
+    }
+
+    function rejectAllPending(reason) {
+        while (pending.length) {
+            const entry = pending.shift();
+            clearTimeout(entry.timer);
+            entry.reject(new Error(reason));
+        }
+    }
+
+    function updateStatusUI(st) {
+        if (!st || typeof st !== "object") return;
+        if (st.percent !== undefined) {
+            $("st-percent").textContent = Math.round(Number(st.percent)) + "%";
+        }
+        if (st.state !== undefined) $("st-state").textContent = String(st.state);
+        if (st.wifi_ip !== undefined) $("st-ip").textContent = st.wifi_ip || "—";
+        if (st.wifi_ssid !== undefined) $("st-ssid").textContent = st.wifi_ssid || "—";
+        if (st.calibrated !== undefined) $("st-cal").textContent = st.calibrated ? "Sí" : "No";
+        if (st.hw_board !== undefined || st.hw_driver !== undefined) {
+            $("st-hw").textContent = [st.hw_board, st.hw_driver].filter(Boolean).join(" / ") || "—";
+        }
+    }
 
     async function connect() {
         try {
@@ -168,29 +316,36 @@
             });
             device.addEventListener("gattserverdisconnected", onDisc);
             log("conectando GATT...");
-            server = await device.gatt.connect();
-            svc    = await server.getPrimaryService(SVC);
+            server  = await device.gatt.connect();
+            svc     = await server.getPrimaryService(SVC);
             reqChr  = await svc.getCharacteristic(CHR_REQUEST);
             respChr = await svc.getCharacteristic(CHR_RESPONSE);
             statChr = await svc.getCharacteristic(CHR_STATUS);
+            respBuf = "";
+            respDecoder = new TextDecoder("utf-8");
             await respChr.startNotifications();
             respChr.addEventListener("characteristicvaluechanged", onResponse);
             await statChr.startNotifications();
             statChr.addEventListener("characteristicvaluechanged", onStatus);
-            $("conn").textContent = "Conectado: " + device.name;
+            $("conn").textContent = "Conectado: " + (device.name || "AutoRoller");
             $("conn").className = "pill ok";
             $("btn-connect").disabled = true;
             $("btn-disconnect").disabled = false;
             $("panels").classList.remove("hidden");
-            log("conectado · MTU se negocia automáticamente");
+            markRebootNeeded(false);
+            log("conectado (escrituras fragmentadas en " + BLE_CHUNK_BYTES + " B con \\n)");
             await sendCmd({ op: "info" });
             await sendCmd({ op: "get_config" });
         } catch (e) {
-            log("error: " + e.message);
+            log("error al conectar: " + (e && e.message ? e.message : String(e)));
         }
     }
 
     function onDisc() {
+        respBuf = "";
+        respDecoder = new TextDecoder("utf-8");
+        rejectAllPending("BLE desconectado");
+        reqChr = respChr = statChr = svc = server = null;
         $("conn").textContent = "Desconectado";
         $("conn").className = "pill bad";
         $("btn-connect").disabled = false;
@@ -200,110 +355,306 @@
     }
 
     async function disconnect() {
-        if (device && device.gatt.connected) device.gatt.disconnect();
+        if (device && device.gatt && device.gatt.connected) {
+            device.gatt.disconnect();
+        }
     }
 
     function onStatus(ev) {
         try {
-            const dec = new TextDecoder();
-            const obj = JSON.parse(dec.decode(ev.target.value));
-            log("status: " + JSON.stringify(obj));
-        } catch (e) {}
+            const obj = JSON.parse(statusDecoder.decode(ev.target.value));
+            updateStatusUI(obj);
+        } catch (e) {
+            log("status no parseable: " + e.message);
+        }
     }
 
     function onResponse(ev) {
-        const dec = new TextDecoder();
-        respBuf += dec.decode(ev.target.value);
+        respBuf += respDecoder.decode(ev.target.value, { stream: true });
         let idx;
         while ((idx = respBuf.indexOf("\n")) !== -1) {
-            const piece = respBuf.slice(0, idx);
+            const piece = respBuf.slice(0, idx).trim();
             respBuf = respBuf.slice(idx + 1);
+            if (!piece) continue;
             try {
                 const obj = JSON.parse(piece);
                 log("← " + JSON.stringify(obj));
                 handleResponse(obj);
-                if (pending.length) pending.shift().resolve(obj);
+                if (pending.length) {
+                    const entry = pending.shift();
+                    clearTimeout(entry.timer);
+                    entry.resolve(obj);
+                }
             } catch (e) {
                 log("respuesta no parseable: " + piece);
             }
         }
     }
 
+    function renderNetworks(networks) {
+        const container = $("networks");
+        container.textContent = "";
+        for (const n of networks || []) {
+            const row = document.createElement("div");
+            row.className = "net";
+
+            const ssidSpan = document.createElement("span");
+            ssidSpan.textContent = n && n.ssid ? String(n.ssid) : "(oculta)";
+
+            const meta = document.createElement("small");
+            const rssiText = (n && n.rssi !== undefined) ? String(n.rssi) : "?";
+            const secText = (n && n.open) ? "abierta" : "protegida";
+            meta.textContent = rssiText + " dBm · " + secText;
+
+            row.appendChild(ssidSpan);
+            row.appendChild(meta);
+            row.addEventListener("click", () => {
+                if (n && n.ssid) $("wifi_ssid").value = String(n.ssid);
+            });
+            container.appendChild(row);
+        }
+    }
+
     function handleResponse(obj) {
-        if (obj.op === "info") $("info").textContent = JSON.stringify(obj, null, 2);
+        if (!obj || typeof obj !== "object") return;
+        if (obj.op === "info") {
+            $("info").textContent = JSON.stringify(obj, null, 2);
+            updateStatusUI(obj);
+        }
+        if (obj.op === "status") {
+            updateStatusUI(obj);
+        }
         if (obj.op === "scan_wifi") {
-            const c = $("networks");
-            c.innerHTML = "";
-            for (const n of obj.networks || []) {
-                const el = document.createElement("div");
-                el.className = "net";
-                el.innerHTML = `<span>${n.ssid || "(oculta)"}</span>` +
-                               `<small>${n.rssi} dBm · ${n.open ? "abierta" : "🔒"}</small>`;
-                el.onclick = () => $("wifi_ssid").value = n.ssid;
-                c.appendChild(el);
-            }
+            renderNetworks(obj.networks || []);
         }
         if (obj.op === "get_config") {
-            for (const [k, v] of Object.entries(obj)) {
-                const el = $({
-                    hostname:        "hostname",
-                    mqtt_enabled:    "mqtt_enabled",
-                    mqtt_host:       "mqtt_host",
-                    mqtt_port:       "mqtt_port",
-                    mqtt_base_topic: "mqtt_base",
-                    ntp_server:      "ntp_server",
-                    timezone:        "tz",
-                }[k]);
+            configMeta = obj;
+            const map = {
+                hostname:        "hostname",
+                wifi_ssid:       "wifi_ssid",
+                mqtt_enabled:    "mqtt_enabled",
+                mqtt_tls:        "mqtt_tls",
+                mqtt_host:       "mqtt_host",
+                mqtt_port:       "mqtt_port",
+                mqtt_user:       "mqtt_user",
+                mqtt_base_topic: "mqtt_base",
+                ntp_server:      "ntp_server",
+                timezone:        "tz",
+                limit_open:      "limit_open",
+                limit_close:     "limit_close",
+                mechanism_type:  "mechanism_type",
+                hold_torque:     "hold_torque",
+                led_brightness:  "led_brightness",
+                ble_policy:      "ble_policy",
+            };
+            for (const [k, elId] of Object.entries(map)) {
+                if (obj[k] === undefined) continue;
+                const el = $(elId);
                 if (!el) continue;
-                if (el.type === "checkbox") el.checked = !!v;
-                else el.value = v ?? "";
+                if (el.type === "checkbox") el.checked = !!obj[k];
+                else el.value = obj[k] ?? "";
             }
+            $("ble-passkey-hint").textContent =
+                "Estado passkey: " + (obj.ble_passkey_set ? "configurado (oculto)" : "sin PIN");
+            updateStatusUI(obj);
+        }
+        if (obj.reboot_required) {
+            markRebootNeeded(true);
         }
     }
 
-    function sendCmd(obj) {
-        return new Promise((resolve, reject) => {
-            const enc = new TextEncoder();
-            const data = enc.encode(JSON.stringify(obj));
-            log("→ " + JSON.stringify(obj));
-            pending.push({ resolve, reject });
-            reqChr.writeValueWithoutResponse(data).catch((e) => {
-                pending.shift(); reject(e);
+    let cmdChain = Promise.resolve();
+
+    function sendCmd(obj, timeoutMs) {
+        if (!reqChr) return Promise.reject(new Error("No conectado"));
+        const run = () => {
+            if (!reqChr) return Promise.reject(new Error("No conectado"));
+            const effectiveTimeout = timeoutMs || (obj && obj.op === "scan_wifi" ? 14000 : 8000);
+            const serialized = JSON.stringify(obj);
+            const bytes = encoder.encode(serialized + "\n");
+            const safeLog = Object.assign({}, obj);
+            for (const k of ["password", "wifi_password", "mqtt_password", "api_token", "passkey", "ble_passkey"]) {
+                if (safeLog[k] !== undefined && safeLog[k] !== "" && safeLog[k] !== 0) {
+                    safeLog[k] = "<redacted>";
+                }
+            }
+            log("→ " + JSON.stringify(safeLog));
+
+            return new Promise((resolve, reject) => {
+                let cancelled = false;
+                const entry = { resolve, reject, timer: null };
+                entry.timer = setTimeout(() => {
+                    cancelled = true;
+                    const idx = pending.indexOf(entry);
+                    if (idx >= 0) pending.splice(idx, 1);
+                    reject(new Error("timeout BLE (" + (obj.op || "cmd") + ")"));
+                }, effectiveTimeout);
+                pending.push(entry);
+
+                (async () => {
+                    try {
+                        for (let offset = 0; offset < bytes.length; offset += BLE_CHUNK_BYTES) {
+                            if (cancelled || !reqChr) return;
+                            const chunk = bytes.slice(offset, offset + BLE_CHUNK_BYTES);
+                            await reqChr.writeValueWithoutResponse(chunk);
+                        }
+                    } catch (e) {
+                        cancelled = true;
+                        const idx = pending.indexOf(entry);
+                        if (idx >= 0) pending.splice(idx, 1);
+                        clearTimeout(entry.timer);
+                        reject(e);
+                    }
+                })();
             });
-            setTimeout(() => {
-                if (pending.length) { const p = pending.shift(); p.reject(new Error("timeout")); }
-            }, 6000);
-        });
+        };
+
+        const result = cmdChain.then(run, run);
+        cmdChain = result.then(() => {}, () => {});
+        return result;
     }
 
-    // --- handlers
+    function wrapAction(fn) {
+        return async () => {
+            try {
+                await fn();
+            } catch (e) {
+                log("error: " + (e && e.message ? e.message : String(e)));
+            }
+        };
+    }
+
+    // --- Handlers
     $("btn-connect").onclick    = connect;
     $("btn-disconnect").onclick = disconnect;
-    $("btn-scan").onclick       = () => sendCmd({ op: "scan_wifi" });
-    $("btn-set-wifi").onclick   = async () => {
-        if ($("hostname").value) await sendCmd({ op: "set_hostname", hostname: $("hostname").value });
-        await sendCmd({ op: "set_wifi", ssid: $("wifi_ssid").value, password: $("wifi_pass").value });
-    };
-    $("btn-set-mqtt").onclick   = () => sendCmd({
-        op: "set_mqtt",
-        enabled: $("mqtt_enabled").checked,
-        host: $("mqtt_host").value, port: Number($("mqtt_port").value),
-        user: $("mqtt_user").value, password: $("mqtt_password").value,
-        base_topic: $("mqtt_base").value,
+    $("pos-slider").oninput     = () => { $("pos-label").textContent = $("pos-slider").value + "%"; };
+
+    $("btn-scan").onclick = wrapAction(() => sendCmd({ op: "scan_wifi" }, 14000));
+
+    $("btn-set-wifi").onclick = wrapAction(async () => {
+        const host = $("hostname").value.trim();
+        const ssid = $("wifi_ssid").value.trim();
+        const pass = $("wifi_pass").value;
+        if (!ssid && !host) {
+            throw new Error("Introduce un SSID o un hostname.");
+        }
+        if (host) {
+            await sendCmd({ op: "set_hostname", hostname: host });
+            markRebootNeeded(true);
+        }
+        if (ssid) {
+            const payload = { op: "set_wifi", ssid };
+            if (pass.length > 0 || !configMeta.wifi_password_set) {
+                payload.password = pass;
+            }
+            await sendCmd(payload);
+            $("wifi_pass").value = "";
+            markRebootNeeded(true);
+        }
     });
-    $("btn-set-time").onclick   = () => sendCmd({
-        op: "set_time", enabled: true,
-        server: $("ntp_server").value, timezone: $("tz").value,
+
+    $("btn-set-mqtt").onclick = wrapAction(async () => {
+        const port = Number($("mqtt_port").value);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            throw new Error("Puerto MQTT inválido (1–65535).");
+        }
+        const payload = {
+            op: "set_mqtt",
+            enabled: $("mqtt_enabled").checked,
+            tls: $("mqtt_tls").checked,
+            host: $("mqtt_host").value.trim(),
+            port,
+            user: $("mqtt_user").value.trim(),
+            base_topic: $("mqtt_base").value.trim() || "autoroller",
+        };
+        const pass = $("mqtt_password").value;
+        if (pass.length > 0) {
+            payload.password = pass;
+        }
+        await sendCmd(payload);
+        $("mqtt_password").value = "";
+        markRebootNeeded(true);
     });
-    $("btn-open").onclick       = () => sendCmd({ op: "control", action: "open" });
-    $("btn-close").onclick      = () => sendCmd({ op: "control", action: "close" });
-    $("btn-stop").onclick       = () => sendCmd({ op: "control", action: "stop" });
-    $("btn-calibrate").onclick  = () => sendCmd({ op: "calibrate" });
-    $("btn-reboot").onclick     = () => sendCmd({ op: "reboot" });
-    $("btn-ble-off").onclick    = () => sendCmd({ op: "ble_off" });
-    $("btn-factory").onclick    = () => {
-        if (confirm("Esto borra TODA la configuración. ¿Seguro?")) sendCmd({ op: "factory_reset" });
-    };
+
+    $("btn-set-limits").onclick = wrapAction(async () => {
+        const lo = Number($("limit_open").value);
+        const lc = Number($("limit_close").value);
+        if (!Number.isFinite(lo) || !Number.isFinite(lc) || lo < 0 || lc > 100 || lo >= lc) {
+            throw new Error("Límites inválidos: se requiere 0 <= abierto < cerrado <= 100.");
+        }
+        await sendCmd({ op: "set_limits", limit_open: Math.round(lo), limit_close: Math.round(lc) });
+    });
+
+    $("btn-set-motor").onclick = wrapAction(async () => {
+        const mech = Number($("mechanism_type").value);
+        const hold = $("hold_torque").checked;
+        const led  = Math.max(0, Math.min(255, Math.round(Number($("led_brightness").value) || 0)));
+        await sendCmd({
+            op: "set_motor",
+            mechanism_type: mech,
+            hold_torque: hold,
+            led_brightness: led,
+        });
+    });
+
+    $("btn-set-token").onclick = wrapAction(async () => {
+        const tok = $("api_token").value;
+        if (!tok) {
+            throw new Error("Introduce un API Token (vacío no sobrescribe el existente).");
+        }
+        await sendCmd({ op: "set_api_token", api_token: tok });
+        $("api_token").value = "";
+        log("API Token actualizado.");
+    });
+
+    $("btn-set-ble").onclick = wrapAction(async () => {
+        const policy = Number($("ble_policy").value);
+        const rawKey = $("ble_passkey").value.trim();
+        const payload = { op: "set_ble", policy };
+        if (rawKey !== "") {
+            const pk = Number(rawKey);
+            if (!Number.isInteger(pk) || !(pk === 0 || (pk >= 100000 && pk <= 999999))) {
+                throw new Error("Passkey BLE inválido: usa 0 o un número de 6 dígitos (100000–999999).");
+            }
+            payload.passkey = pk;
+        }
+        await sendCmd(payload);
+        $("ble_passkey").value = "";
+        markRebootNeeded(true);
+    });
+
+    $("btn-set-time").onclick = wrapAction(async () => {
+        await sendCmd({
+            op: "set_time",
+            enabled: true,
+            server: $("ntp_server").value.trim() || "pool.ntp.org",
+            timezone: $("tz").value.trim(),
+        });
+        markRebootNeeded(true);
+    });
+
+    $("btn-open").onclick         = wrapAction(() => sendCmd({ op: "control", action: "open" }));
+    $("btn-close").onclick        = wrapAction(() => sendCmd({ op: "control", action: "close" }));
+    $("btn-stop").onclick         = wrapAction(() => sendCmd({ op: "control", action: "stop" }));
+    $("btn-calibrate").onclick    = wrapAction(() => sendCmd({ op: "calibrate" }));
+    $("btn-pos-go").onclick       = wrapAction(() => sendCmd({ op: "control", action: "set", value: Number($("pos-slider").value) }));
+    $("btn-set-here-0").onclick   = wrapAction(() => sendCmd({ op: "control", action: "set_here", value: 0 }));
+    $("btn-set-max-here").onclick = wrapAction(() => sendCmd({ op: "control", action: "set_max_here" }));
+
+    $("btn-reboot").onclick = wrapAction(async () => {
+        await sendCmd({ op: "reboot" });
+        markRebootNeeded(false);
+    });
+    $("btn-ble-off").onclick = wrapAction(async () => {
+        if (confirm("¿Apagar Bluetooth en el nodo? Tendrás que usar WiFi o botón físico para reactivarlo.")) {
+            await sendCmd({ op: "ble_off" });
+        }
+    });
+    $("btn-factory").onclick = wrapAction(async () => {
+        if (confirm("Esto borra TODA la configuración (WiFi, MQTT, calibración, token). ¿Seguro?")) {
+            await sendCmd({ op: "factory_reset" });
+        }
+    });
     </script>
 </body>
 </html>

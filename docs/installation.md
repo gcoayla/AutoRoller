@@ -1,215 +1,291 @@
 # Cableado y montaje
 
-Guía paso a paso para montar un nodo AutoRoller desde cero. Tiempo estimado:
-**60-90 minutos** la primera vez, **20 minutos** las siguientes.
+Guía paso a paso para montar un nodo **AutoRoller v1.2.0** desde cero. Tiempo
+estimado: **60–90 minutos** la primera vez, **20–30 minutos** las siguientes.
 
-## Esquema general
+## Esquema general — NEMA 17 + TMC2209 / TMC2208 (recomendado)
+
+> **Seguridad**: el **fusible de 1.5 A va EN SERIE** inmediatamente después del
+> positivo (`+12 V`) del jack de entrada y **ANTES** de bifurcar hacia el buck y
+> `VMOT` del driver. Nunca lo conectes en paralelo ni a las bobinas del motor.
 
 ```
-                     ┌──────────────────┐
-                     │  Fuente 12 V/1A  │
-                     └────────┬─────────┘
-                              │ 12 V
-              ┌───────────────┼───────────────┐
-              │               │               │
-    ┌─────────▼────────┐ ┌────▼────┐  ┌───────▼───────┐
-    │  Buck 12 V → 5 V │ │ TMC2208 │  │ Porta-fusible │
-    └─────────┬────────┘ │  VMOT   │  │     1.5 A     │
-              │ 5 V      └────┬────┘  └───────┬───────┘
-    ┌─────────▼────────┐      │  4 hilos      │
-    │   ESP32 (VIN)    │      └─────► Motor ◄─┘
-    │                  │ 3.3V              │
-    │ STEP ───────────► STEP                │ eje 5 mm
-    │ DIR  ───────────► DIR             ┌───▼────┐
-    │ EN   ───────────► EN              │ Rueda  │
-    │ MS1  ───────────► MS1             │ dentada│
-    │ MS2  ───────────► MS2             └───┬────┘
-    │ GPIO34 ◄──── DIAG (StallGuard, opc.)  │
-    │ GPIO18 ◄──── Botón ↑                  │
-    │ GPIO19 ◄──── Botón ↓             cadena de
-    │ GPIO23 ────► WS2812 LED          bolitas del estor
-    └──────────────────┘
+┌──────────────────┐   +12 V   ┌──────────────────┐
+│ Fuente 12 V/1-2A ├──────────►│  Fusible 1.5 A   │ (en serie, 5×20 mm)
+│  (barril 5.5×2.1)│           │    (en línea)    │
+└────────┬─────────┘           └────────┬─────────┘
+         │ GND                          │ +12 V protegido
+         │                  ┌───────────┴────────────┐
+         │                  ▼                        ▼
+         │        ┌──────────────────┐     ┌──────────────────┐
+         │        │ Buck 12 V → 5 V  │     │  TMC2209 (o 2208)│
+         │        │ Mini-360 / MP1584│     │  VMOT ◄── +12 V  │
+         │        └─────────┬────────┘     │   ├──[100µF/25V]─┼─ GND (pegado a VMOT)
+         │                  │ 5.0 V        │  GND_PWR         │
+         │                  ▼              │  VIO  ◄── 3.3 V  │ (¡NO 5 V!)
+         │        ┌──────────────────┐     │  GND_LOG         │
+         │        │ ESP32 DevKit v1  │     │                  │
+         └───────►│ GND     VIN (5V) │     │  1A/1B · 2A/2B   │
+       (punto     │         3V3 ─────┼────►│  (bobinas motor) ├────► NEMA 17 (4 hilos)
+       único GND) │                  │     │                  │        │ eje 5 mm
+                  │ GPIO26 ──STEP───►│────►│ STEP             │    ┌───▼────┐
+                  │ GPIO27 ──DIR────►│────►│ DIR              │    │ Rueda  │
+                  │ GPIO14 ──EN─────►│────►│ EN  (activo LOW) │    │dentada │
+                  │ GPIO25 ──MS1────►│────►│ MS1 (HIGH)       │    └───┬────┘
+                  │ GPIO33 ──MS2────►│────►│ MS2 (HIGH)       │        │
+                  │ GPIO36 ◄─DIAG────┤◄────┤ DIAG (solo 2209) │    cadena de
+                  │ GPIO18 ◄─Btn ↑   │     └──────────────────┘    bolitas del estor
+                  │ GPIO19 ◄─Btn ↓   │
+                  │ GPIO23 ──[330Ω]─►│────► WS2812B DATA (5 V / GND)
+                  └──────────────────┘
 ```
 
-Sin finales de carrera externos: la cadena tiene topes mecánicos propios.
-Si tu TMC2208 v3.0 expone el pin `DIAG`, conéctalo a GPIO 34 para que el
-firmware detecte el atasco del motor al final de la cadena.
+Notas clave de este esquema:
+
+- Une `GND` de la fuente, `GND` del buck, `GND` del ESP32, `GND_LOG` y `GND_PWR`
+  del driver en un **único punto común**.
+- **Alimenta `VIO` con `3.3 V`** (desde el pin `3V3` del ESP32), **nunca con 5 V**,
+  para mantener el nivel lógico seguro para los GPIO.
+- El **condensador de `100 µF / 25–35 V`** debe ir soldado lo más cerca posible
+  entre `VMOT` y `GND_PWR` del driver.
+- Añade una **resistencia de `330 Ω` en serie** en la línea `DATA` del WS2812B.
+- El pin `DIAG` hacia `GPIO 36` solo aplica con **TMC2209** (StallGuard4) y el
+  perfil `-DENDSTOP_STALLGUARD=1`. **El TMC2208 no tiene StallGuard.**
+- Si usas **A4988** o **DRV8825**, conecta también `GPIO 32 → MS3` (el firmware
+  configura 1/16 por defecto: `H/H/H` en A4988, `L/L/H` en DRV8825). En
+  ESP32-C3 / XIAO C3, fija `MS1`/`MS2` con puentes físicos en la placa del
+  driver porque `PIN_MS* = -1`.
+
+---
+
+## Esquemas alternativos (v1.2.0)
+
+### 28BYJ-48 (5 V) + ULN2003 (opción económica)
+
+Compila con `-e esp32dev_28byj48` o `-e esp32c3_28byj48`:
+
+```
+Fuente 5 V / 2 A ──► [Fusible 1.5 A en serie] ──┬──► ESP32 (5V/VIN)
+                                                └──► ULN2003 (+)  (5 V)
+GND común ──────────────────────────────────────────► ESP32 (GND) y ULN2003 (-)
+
+ESP32 DevKit v1 (o ESP32-C3)          Placa ULN2003
+  GPIO 26 (C3: GPIO 4) ──────────────► IN1
+  GPIO 27 (C3: GPIO 5) ──────────────► IN2
+  GPIO 14 (C3: GPIO 6) ──────────────► IN3
+  GPIO 25 (C3: GPIO 20) ─────────────► IN4
+  Conector blanco 5 hilos ───────────► Motor 28BYJ-48
+```
+
+> Si tu 28BYJ-48 es de **12 V**, alimenta la placa ULN2003 desde los `+12 V` (tras
+> el fusible) y usa un buck **Mini-360 / MP1584EN** para dar `5.0 V` al ESP32.
+> **No alimentes el motor de 5 V con 12 V.**
+
+### Motor DC con reductora (JGA25-370) + TB6612FNG / DRV8833 / L298N
+
+Compila con `-e esp32dev_dc` (recomendado **TB6612FNG** o **DRV8833** frente al
+ineficiente L298N):
+
+```
+Fuente 12 V ──► [Fusible 1.5 A] ──┬──► Buck 12→5 V ──► ESP32 (VIN)
+                                  └──► VM del puente H (+ 100 µF a GND)
+ESP32 3V3 ───────────────────────────► VCC lógico (y STBY en TB6612FNG = HIGH)
+
+ESP32 DevKit v1      TB6612FNG (canal A)     L298N (retirar jumper ENA)
+  GPIO 26 ──────────► AIN1                   IN1
+  GPIO 27 ──────────► AIN2                   IN2
+  GPIO 14 (PWM 20k) ► PWMA                   ENA
+  GND común ────────► GND                    GND
+                      A01 / A02 ──► Motor DC (OUT1 / OUT2)
+```
+
+> Si añades encoder (con `-DDC_USE_ENCODER=1`), conecta `ENC_A` a `GPIO 34` y
+> `ENC_B` a `GPIO 35` con **pull-ups externas de 10 kΩ a 3.3 V** si las salidas
+> son open-collector.
+
+---
 
 ## Lista de comprobación previa
 
-- [ ] Imprimidas todas las piezas de [`docs/3d-printing.md`](3d-printing.md).
-- [ ] Comprados los componentes de [`docs/hardware.md`](hardware.md).
-- [ ] Instalado [PlatformIO](https://platformio.org/) o, alternativamente,
-      [Arduino IDE](https://www.arduino.cc/en/software) con soporte ESP32.
-- [ ] Multímetro a mano para ajustar `Vref` del driver.
+- [ ] Piezas impresas de [`docs/3d-printing.md`](3d-printing.md) (imprime primero [`calibration_chain_gauge.stl`](../3d-models/stl/calibration_chain_gauge.stl) para validar tu cadena).
+- [ ] Componentes comprados de [`docs/hardware.md`](hardware.md).
+- [ ] [PlatformIO](https://platformio.org/) instalado (recomendado).
+- [ ] Multímetro a mano para ajustar el buck (`5.0 V`) y `Vref` del driver.
 
-## Paso 1 — Ajustar el driver TMC2208
+## Paso 1 — Ajustar buck y driver (`Vref`)
 
-Antes de conectar el motor:
+1. **Buck (12 V → 5 V)**: con el ESP32 **desconectado**, alimenta el buck con
+   12 V y gira el potenciómetro hasta medir exactamente **`5.0 V`** a la salida.
+   *(En Mini-360, gira con mucha suavidad; suele ser un ajuste sensible).*
+2. **Driver TMC2209 / TMC2208** (motor **desconectado**):
+   - Verifica el modo `STEP/DIR` (jumper/puente según el módulo).
+   - Alimenta **solo** el lado lógico **`VIO` con `3.3 V`** (y `VMOT` si tu placa
+     requiere referencia, pero **con el motor desconectado**).
+   - Mide `Vref` entre el tornillo metálico del potenciómetro y `GND`.
+   - Para **TMC2209 / TMC2208** con `Rsense = 0.11 Ω`:
 
-1. Soldar los pines del TMC2208.
-2. Colocar el jumper de la placa puente (si la tiene) en modo `STEP/DIR`.
-3. Alimentar **solo** el lado lógico (5 V de la placa puente) sin motor.
-4. Con el motor **desconectado**, medir `Vref` entre el potenciómetro central
-   del driver y GND. Ajustar a:
+     ```
+     Vref ≈ I_RMS × 1.41
+     ```
+
+     | `Vref` medido | Corriente eficaz (`I_RMS`) | Uso recomendado                         |
+     | ------------- | -------------------------- | --------------------------------------- |
+     | **`0.70 V`**  | `~0.50 A RMS`              | Arranque seguro, estores ligeros/medios |
+     | **`0.80 V`**  | `~0.57 A RMS`              | Estores estándar                        |
+     | **`0.90 V`**  | `~0.64 A RMS`              | Estores pesados / blackout (NEMA 17 34 mm) |
+
+   - *(Para **A4988** o **DRV8825**, consulta el valor de `Rsense` serigrafiado
+     en tu PCB, ya que usan otra relación: A4988 `I_max = Vref / (8 × Rsense)`,
+     DRV8825 `I_max = Vref × 2`.)*
+3. **Apaga la alimentación** antes de conectar los 4 hilos del motor.
+4. Identifica las dos bobinas del NEMA 17 con continuidad en el multímetro: un
+   par va a `1A/1B` y el otro a `2A/2B`. **Nunca conectes/desconectes el motor
+   con tensión.**
+
+## Paso 2 — Finales de carrera opcionales
+
+Si decides no usar calibración manual y compilas con `-DENDSTOP_SWITCH_NO=1` o
+`-DENDSTOP_SWITCH_NC=1`:
+
+- En **ESP32 DevKit v1 / D1 Mini**, `GPIO 34` (`TOP`) y `GPIO 35` (`BOTTOM`) son
+  *input-only* **sin pull-up interno**: añade obligatoriamente una **resistencia
+  externa de 10 kΩ entre cada GPIO y `3.3 V`** (interruptor NO a `GND`).
+- Para NC activo en alto (`ENDSTOP_SWITCH_NC`), usa pull-down/pull-up externa
+  según el circuito para evitar pines flotantes.
+
+## Paso 3 — Flashear el firmware
+
+Desde la carpeta `firmware/`:
+
+```bash
+cd firmware
+# Ejemplo: ESP32 DevKit v1 + TMC2209 (default)
+pio run -e esp32dev -t upload
+pio run -e esp32dev -t uploadfs   # interfaz web embebida (LittleFS)
+pio device monitor -b 115200
+```
+
+Para otros perfiles (`esp32dev_28byj48`, `esp32c3_28byj48`, `esp32s3`,
+`esp32c3`, `esp32dev_a4988`, `esp32dev_drv8825`, `esp32dev_dc`, `d1_mini_esp32`,
+`xiao_c3`), sustituye `-e <entorno>`. Ver tabla completa en
+[`docs/configuration.md`](configuration.md).
+
+En el primer arranque verás en el monitor serie (ejemplo en minúsculas):
 
 ```
-Vref = Imax × 1.41 × Rsense
+AutoRoller v1.2.0 · arrancando...
+  hw        = esp32-devkit / tmc2209 / led=ws2812 / btn=2-button / end=none
+[WiFi] Arrancando portal cautivo...
+[WiFi] AP="autoroller-a1b2" IP=192.168.4.1
+[BLE] anunciando como "AutoRoller-a1b2" (auth=0)
 ```
 
-- TMC2208 con `Rsense = 0.11 Ω` y motor de 1.0 A RMS → `Vref ≈ 0.78 V`.
-- Para empezar suave usa `Vref ≈ 0.7 V` y sube si el motor pierde pasos.
-
-5. Apagar, **conectar el motor** (4 hilos), apagar y solo entonces alimentar
-   los 12 V. **Nunca conectes/desconectes el motor con la fuente encendida**.
-
-## Paso 2 — Cableado en protoboard
-
-Si vas a verificar que todo funciona antes de meterlo en la caja, monta sobre
-protoboard siguiendo el pinout de [`docs/hardware.md`](hardware.md).
-
-### Detalles importantes
-
-- El TMC2208 lleva **dos masas**: `GND` lógico (cerca de `EN`/`STEP`) y `GND`
-  de potencia (cerca de `VMOT`). **Únelas en un único punto** con la masa
-  común del ESP32 y de la fuente.
-- Pon un **condensador electrolítico de 100 µF / 25 V** entre `VMOT` y
-  `GND_PWR` lo más cerca del driver posible.
-- El cable del motor: identifica las dos bobinas con el multímetro
-  (continuidad) → un par a `1A/1B`, otro par a `2A/2B`. Si la cortina sube
-  cuando debería bajar, intercambia un par (no los dos).
-- Los **finales de carrera**: lado común a `GND`, lado NC (normalmente cerrado)
-  al pin del ESP32 con `INPUT_PULLUP`. Si no son fiables, usa `INPUT_PULLDOWN`
-  y NA. El firmware permite invertir la lógica.
-
-## Paso 3 — Primer arranque del firmware
-
-1. Clona este repositorio y abre la carpeta `firmware/` en PlatformIO.
-2. Edita `firmware/src/config.h` si has cambiado pines o quieres invertir la
-   dirección.
-3. Conecta el ESP32 por USB.
-4. Compila y sube (todos los comandos `pio` se ejecutan desde `firmware/`):
-   ```bash
-   cd firmware
-   pio run -e esp32dev -t upload
-   pio run -e esp32dev -t uploadfs   # sube la web embebida (LittleFS)
-   ```
-5. Abre el monitor serie:
-   ```bash
-   pio device monitor -b 115200
-   ```
-6. La primera vez verás algo como:
-   ```
-   [WiFi] No SSID guardado, abriendo portal...
-   [WiFi] AP: AutoRoller-XXXXXX  IP: 192.168.4.1
-   ```
+> Fíjate en la diferencia exacta de mayúsculas: el **AP WiFi / hostname mDNS**
+> por defecto va en minúsculas (`autoroller-xxxx`), mientras que el nombre
+> **BLE** usa `AutoRoller-xxxx` (4 hex en minúscula con ceros a la izquierda).
 
 ## Paso 4 — Configuración inicial
 
-Tienes **dos vías** de configurar el nodo. Cualquiera vale; usa la que
-prefieras.
-
 ### Vía A — Bluetooth (recomendada)
 
-1. Abre `companion/index.html` en Chrome/Edge (en escritorio o Android).
-2. Pulsa **"Conectar nodo"** y selecciona el `AutoRoller-XXXX` cercano.
-3. Pulsa **"Buscar redes"**, selecciona tu WiFi, escribe la contraseña y
-   guarda. (Opcional: configura MQTT y NTP en la misma sesión.)
-4. El nodo se conecta a tu WiFi en cuestión de segundos.
+1. Abre [`companion/index.html`](../companion/README.md) en Chrome/Edge
+   (recomendado servir con `python3 -m http.server -d companion 8080` y entrar
+   a `http://localhost:8080`) o usa la app móvil `mobile/`.
+2. Pulsa **"Conectar nodo"** y selecciona `AutoRoller-xxxx`.
+3. Pulsa **"Buscar redes"**, elige tu red **2.4 GHz**, escribe la contraseña y
+   guarda (opcional: hostname, MQTT TLS, NTP, límites, `api_token` y `ble_passkey`).
 
-Detalles completos en [`docs/ble-provisioning.md`](ble-provisioning.md).
-
-> Si usas iPhone/iPad, salta a la vía B (Apple no soporta Web Bluetooth).
-> También puedes usar `scripts/ble_provision.py` desde un PC con bleak.
+Detalles en [`docs/ble-provisioning.md`](ble-provisioning.md).
 
 ### Vía B — Portal cautivo WiFi
 
-1. Conecta tu móvil a la red WiFi `AutoRoller-XXXXXX` (sin contraseña por
-   defecto, o `autoroller` si la has fijado en `config.h`).
-2. Se abrirá automáticamente un portal cautivo. Si no se abre, entra manual a
-   `http://192.168.4.1`.
-3. Selecciona tu red WiFi e introduce la contraseña.
-4. Opcionalmente:
-   - Da un **nombre** al dispositivo (`autoroller-salon`, `autoroller-cocina`).
-     Será su hostname mDNS, accesible como `http://autoroller-salon.local`.
-   - Configura **broker MQTT** si quieres integrarlo con Home Assistant /
-     Node-RED / asistente propio.
-5. Pulsa "Guardar". El nodo se reinicia y se conecta a tu WiFi.
+1. Conéctate a la red WiFi `autoroller-xxxx` (abierta por defecto salvo que
+   hayas definido `AUTOROLLER_AP_PASSWORD` o `AUTOROLLER_AP_AUTO_PASSWORD` — ver
+   [`docs/configuration.md`](configuration.md)).
+2. Si no salta el portal automáticamente, abre `http://192.168.4.1`.
+3. Configura SSID, contraseña, nombre mDNS (p. ej. `autoroller-salon`), MQTT y
+   guarda. El nodo se conectará a tu WiFi y quedará accesible en
+   `http://autoroller-salon.local`.
 
-## Paso 5 — Montaje físico (no invasivo)
+## Paso 5 — Montaje físico (carcasa + tapa + doble cola de milano)
 
-> **No tienes que tocar tu cortina.** Solo cuelgas el módulo al lado y
-> enrollas la cadena de bolitas en la rueda.
-
-1. **Identifica el lado de la cadena**. Mira tu estor: la cadena cuelga por
-   uno de los lados (normalmente el derecho), formando un bucle continuo
-   (sube por delante y baja por detrás, o al revés). El módulo va pegado
-   al marco / pared **a la altura donde la cadena queda recta**.
-2. **Pega o atornilla el bracket**:
-   - **Con VHB** (más rápido, reversible): limpia bien el marco con alcohol
-     isopropílico, pega `mounting_bracket_vhb.stl` y haz presión 30 s.
-     **Espera 1 hora antes de cargarlo.**
-   - **Con tornillos**: usa `mounting_bracket_screw.stl` con 2 tornillos
-     M4×25 al marco.
-3. **Coloca la rueda dentada en el eje del motor** y aprieta el prisionero
-   M3 al ras del flat (si tu motor es de eje liso, primero pon el
-   `shaft_adapter` impreso).
-4. **Atornilla el motor a la carcasa principal** (`chain_driver_body.stl`)
-   con 4 tornillos M3×25 desde el patrón NEMA 17.
-5. **Coloca la electrónica** dentro de la carcasa: ESP32, driver, buck,
-   conector barril, botones y LED. Cablea según el esquema del paso 1.
-6. **Engancha la carcasa al bracket** (encaje tipo "L"). Comprueba que
-   queda firme.
-7. **Enrolla la cadena de bolitas** alrededor de la rueda dentada:
-   - Abre la `chain_driver_cover.stl`.
-   - Coloca la cadena entre las dos guías (superior e inferior) de modo
-     que las bolitas encajen en los huecos de la rueda.
-   - Cierra la tapa con los 4 tornillos M3×8.
-8. **Conecta la fuente** y verifica que enciende.
+1. **Valida tu cadena** con `calibration_chain_gauge.stl` y elige la rueda
+   correcta (ver [`docs/3d-printing.md`](3d-printing.md)).
+2. **Montaje izquierdo o derecho**: comprueba por qué lado cae la cadena del
+   estor. Puedes colgar el AutoRoller tanto a la **izquierda** como a la
+   **derecha**; si el sentido queda invertido respecto a las flechas, activa
+   **"Invertir dirección"** (`invert_direction: true`) en software en lugar de
+   recablear bobinas.
+3. **Inserta 4 insertos térmicos M3** (`Ø4.1 × 6 mm`) en las 4 esquinas de
+   `body_*.stl`.
+4. **Atornilla el motor a la tapa frontal (`cover_*.stl`, placa de `3.5 mm`)**:
+   - **NEMA 17**: 4× **`M3 × 8 mm` avellanados**. *No uses `M3 × 25 mm`*: hacen
+     tope y dañan la rosca de `4.5 mm` del motor.
+   - **28BYJ-48**: 2× `M3 × 6 mm` avellanados.
+   - **JGA25-370**: 2× `M3 × 6 mm` avellanados.
+5. **Coloca la electrónica** en la bahía inferior del cuerpo (ESP32, driver,
+   buck, condensador `100 µF`, fusible `1.5 A`, jack DC `Ø8.2 mm`, 2 pulsadores
+   `12 mm`, LED en `led_diffuser.stl` con resistencia de 330 Ω).
+6. **Desliza el motor en la cuna** y cierra la tapa con 4× **`M3 × 8 mm`**.
+7. **Monta la rueda dentada (`bead_wheel_*.stl`)** sobre el eje del motor:
+   - Coloca la **tuerca hexagonal M3 cautiva** en la ranura lateral/superior del
+     collarín.
+   - Alinea el plano del eje (D-flat) y aprieta el **prisionero `M3 × 6 mm`**
+     con llave Allen a través del puerto superior de `Ø4.6 mm` de la guía.
+   - *(Para 28BYJ-48 doble plano o DC 6 mm D-flat, usa la rueda dedicada.)*
+8. **Fija el soporte universal al marco / pared**:
+   - **VHB** (`mounting_bracket_vhb.stl`): limpia con alcohol isopropílico,
+     presiona 30 s y **espera 1 hora** (ideal 24 h para máxima adherencia) antes
+     de cargar el módulo.
+   - **Tornillos** (`mounting_bracket_screw.stl`): 2× tornillos `M4` en las
+     ranuras verticales de `14 mm` (permiten tensar la cadena hacia abajo).
+   - **Sin taladros ni pegamento** (`mounting_bracket_clamp.stl`): mordaza de
+     `12–28 mm` con perno `M4 × 25` y tuerca cautiva.
+   - Si necesitas separar la carcasa del marco, añade `wall_spacer_5mm.stl`.
+9. **Cuelga la carcasa** deslizándola por la doble cola de milano hasta el tope
+   inferior e introduce la cadena de bolitas por las ranuras tangentes
+   inferiores (opcional: añade `chain_tensioner.stl` abajo para mantener la
+   tensión).
 
 ## Paso 6 — Calibración del recorrido
 
-Como **no hay finales de carrera externos**, AutoRoller usa calibración
-manual o por StallGuard.
+### Calibración manual (por defecto y recomendada para `chain_puller`)
 
-### Calibración manual desde la app (recomendada)
+1. Abre la interfaz web embebida (`http://autoroller-salon.local`), la app móvil
+   o `companion/index.html`.
+2. Pulsa **▲ Subir** y **■ Parar** justo cuando el estor llegue arriba del
+   todo.
+3. Pulsa **"Marcar arriba 0%"** (llama a `POST /api/set-here?value=0`).
+4. Pulsa **▼ Bajar** y **■ Parar** justo cuando el estor llegue abajo del todo.
+5. Pulsa **"Marcar abajo 100%"** (llama a `POST /api/set-max-here`; requiere al
+   menos `100` pasos desde `0`).
 
-1. Abre la app móvil → tu nodo → pestaña **Control**.
-2. Pulsa **"▲ Subir"** y déjalo correr hasta que la cadena llegue al tope
-   (el motor empezará a hacer ruido de "click click" porque la cadena no
-   avanza más).
-3. Pulsa **"■ Parar"** inmediatamente.
-4. Ve a **Avanzado → Calibración → "Marcar 0 aquí"**.
-5. Repite bajando: pulsa **"▼ Bajar"** hasta que la cadena llegue al tope
-   inferior, **"■ Parar"**, y **"Marcar máximo aquí"**.
+> Los comandos `POST /api/set-here` y `POST /api/set-max-here` también están
+> disponibles en `scripts/control.py` y vía BLE (`set_here` / `set_max_here`).
+> Ambos persisten la calibración en NVS.
 
-La calibración se guarda en NVS y sobrevive a reinicios.
+### Calibración automática (solo endstops físicos o TMC2209 StallGuard4)
 
-### Calibración por StallGuard (opcional)
+Si compilaste con `-DENDSTOP_SWITCH_NO=1`, `-DENDSTOP_SWITCH_NC=1` o
+`-DENDSTOP_STALLGUARD=1` (**solo TMC2209**), pulsa **"Auto-calibrar"**
+(`POST /api/calibrate`). Tiene *timeout* de seguridad de `90 s` y puede
+abortarse con **■ Parar** (`POST /api/stop`).
 
-Si tu TMC2208 v3.0 tiene el pin DIAG conectado a GPIO 34, puedes pulsar
-**"Calibrar"** en la app y el firmware detectará automáticamente los
-topes por el atasco del motor. Es como la calibración con endstops pero
-sin necesidad de instalarlos.
+### Límites de seguridad
 
-### Pon límites de seguridad
+Tras calibrar, establece un margen suave en **Motor & Límites** (por ejemplo
+`limit_open = 5`, `limit_close = 95`) para que las órdenes `0%`/`100%`, horarios
+y escenas nunca fuercen los topes mecánicos de la cadena.
 
-Una vez calibrado, **define un margen** en la pestaña Ajustes → Límites
-de recorrido. Por ejemplo `tope_abierto = 5 %` y `tope_cerrado = 95 %`
-asegura que nunca llegues al tope mecánico de la cadena, lo que evita
-ruido y desgaste de la rueda.
+## Paso 7 — Verificación final
 
-## Paso 7 — Verificación
-
-- Sube/baja desde la interfaz web y desde la app.
-- Pulsa los botones físicos (override manual).
-- **Tira manualmente de la cadena** con la mano: tiene que moverse
-  libremente (la rueda dentada NO debe trabarla). Si traba, ajusta la
-  tapa o reduce `clearance` en la rueda y reimprime.
-- Suscríbete al topic MQTT `autoroller/<name>/state` y verifica que
-  publica cambios.
-- Apaga el nodo a mitad de recorrido y vuelve a encender: la posición
-  debe conservarse.
-
-Si todo va bien, **ya puedes integrarlo con tu asistente o automatizaciones**
-(ver [`docs/api.md`](api.md) y [`docs/voice-assistant.md`](voice-assistant.md)).
+- Prueba **Subir / Parar / Bajar** y slider desde la web o app móvil.
+- Prueba los **botones físicos**: toque corto (al soltar) sube/baja/para;
+  mantener **UP ≥ 800 ms** reactiva BLE; mantener **UP+DOWN ≥ 800 ms** abre el
+  portal WiFi (sin borrar NVS).
+- Comprueba que puedes tirar manualmente de la cadena con el motor en reposo y
+  `hold_torque = false`.
+- Si usas MQTT, verifica que aparece automáticamente la entidad `cover` en Home
+  Assistant (o suscríbete a `autoroller/<hostname>/state`).
+- Apaga y enciende el nodo a mitad de recorrido: debe conservar la posición
+  guardada (se persiste al detenerse y cada `15 s` durante el movimiento).

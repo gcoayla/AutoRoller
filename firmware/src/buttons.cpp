@@ -1,134 +1,230 @@
 #include "buttons.h"
 
+#include <atomic>
+#include <cmath>
+
 #include <Arduino.h>
-#include <FastLED.h>
 
 #include "ble_provisioning.h"
 #include "config.h"
 #include "motor_controller.h"
+#include "status_led.h"
 #include "wifi_manager.h"
 
 namespace ui {
 
-static CRGB s_leds[LED_COUNT];
+static IStatusLed*          s_led = nullptr;
+static std::atomic<uint8_t> s_ledBrightness{DEFAULT_LED_BRIGHTNESS};
 
 struct Btn {
     int      pin;
     bool     active_low;
-    bool     last     = false;
-    uint32_t lastChange = 0;
-    uint32_t pressedAt  = 0;
+    bool     last        = false;
+    bool     lastRaw     = false;
+    uint32_t lastChange  = 0;
+    uint32_t pressedAt   = 0;
     bool     longHandled = false;
+    bool     bootIgnored = false;
+
+    Btn(int p, bool al) : pin(p), active_low(al) {}
 };
 
-static Btn s_up{PIN_BUTTON_UP,   BUTTON_ACTIVE_LOW};
-static Btn s_dn{PIN_BUTTON_DOWN, BUTTON_ACTIVE_LOW};
+static Btn s_up(PIN_BUTTON_UP,   BUTTON_ACTIVE_LOW != 0);
+static Btn s_dn(PIN_BUTTON_DOWN, BUTTON_ACTIVE_LOW != 0);
+static Btn s_st(PIN_BUTTON_STOP, BUTTON_ACTIVE_LOW != 0);
 
-static bool readBtn(const Btn& b) {
+static bool s_singleNextDown = false;
+
+static bool readBtnRaw(const Btn& b) {
     if (b.pin < 0) return false;
     int v = digitalRead(b.pin);
     return b.active_low ? (v == LOW) : (v == HIGH);
 }
 
-void begin() {
-    if (PIN_BUTTON_UP   >= 0) pinMode(PIN_BUTTON_UP,   BUTTON_ACTIVE_LOW ? INPUT_PULLUP : INPUT);
-    if (PIN_BUTTON_DOWN >= 0) pinMode(PIN_BUTTON_DOWN, BUTTON_ACTIVE_LOW ? INPUT_PULLUP : INPUT);
-
-    if (PIN_LED_STATUS >= 0) {
-        FastLED.addLeds<WS2812B, PIN_LED_STATUS, GRB>(s_leds, LED_COUNT);
-        FastLED.setBrightness(64);
-        s_leds[0] = CRGB::Black;
-        FastLED.show();
+static void setupBtnPin(Btn& b) {
+    if (b.pin < 0) return;
+    int mode = INPUT;
+    if (b.active_low) {
+#if defined(CONFIG_IDF_TARGET_ESP32)
+        mode = (b.pin >= 34 && b.pin <= 39) ? INPUT : INPUT_PULLUP;
+#else
+        mode = INPUT_PULLUP;
+#endif
     }
+    pinMode(b.pin, mode);
+    bool pressed = readBtnRaw(b);
+    b.last        = pressed;
+    b.lastRaw     = pressed;
+    b.bootIgnored = pressed;  // ignora botones mantenidos al arrancar
+    b.longHandled = pressed;
+    b.lastChange  = millis();
+}
+
+void begin(uint8_t ledBrightness) {
+    s_ledBrightness.store(ledBrightness);
+
+#if defined(BUTTON_MODE_3)
+    setupBtnPin(s_up);
+    setupBtnPin(s_dn);
+    setupBtnPin(s_st);
+#elif defined(BUTTON_MODE_1)
+    setupBtnPin(s_up);
+#elif defined(BUTTON_MODE_2)
+    setupBtnPin(s_up);
+    setupBtnPin(s_dn);
+#endif
+
+    s_led = createDefaultLed();
+    if (s_led) s_led->begin(ledBrightness);
+}
+
+void setLedBrightness(uint8_t ledBrightness) {
+    s_ledBrightness.store(ledBrightness);
+}
+
+static uint8_t pulseWave(uint32_t t, uint32_t div) {
+    // Onda senoidal 0..255 sin depender de FastLED cuando LED_TYPE_WS2812 está off.
+    float phase = static_cast<float>((t / div) & 0xFFu) * (6.2831853f / 256.0f);
+    return static_cast<uint8_t>(127.5f + 127.5f * std::sin(phase));
 }
 
 static void updateLed() {
-    if (PIN_LED_STATUS < 0) return;
+    if (!s_led) return;
     uint32_t t = millis();
+    s_led->setBrightness(s_ledBrightness.load());
 
-    CRGB c = CRGB::Black;
+    uint8_t r = 0, g = 0, b = 0;
 
-    // Si hay un cliente BLE conectado, prioridad visual: cian fijo.
     if (bleprov::isConnected()) {
-        s_leds[0] = CRGB(0, 32, 64);
-        FastLED.show();
-        return;
-    }
-
-    switch (netcfg::mode()) {
-        case netcfg::Mode::PORTAL: {
-            // azul parpadeante
-            uint8_t b = (t / 5) & 0xFF;
-            c = CRGB(0, 0, sin8(b));
-            break;
-        }
-        case netcfg::Mode::CONNECTING: {
-            // amarillo
-            uint8_t b = (t / 5) & 0xFF;
-            c = CRGB(sin8(b), sin8(b), 0);
-            break;
-        }
-        case netcfg::Mode::CONNECTED: {
-            // según estado del motor
-            switch (motor::state()) {
-                case motor::State::IDLE:        c = CRGB(0, 32, 0); break;       // verde fijo
-                case motor::State::MOVING_UP:
-                case motor::State::MOVING_DOWN: {
-                    uint8_t b = (t / 3) & 0xFF;
-                    c = CRGB(0, sin8(b), 0);                                      // verde latido
-                    break;
-                }
-                case motor::State::CALIBRATING: c = CRGB(64, 32, 0); break;       // naranja
-                case motor::State::FAULT:       c = CRGB(96, 0, 0);  break;       // rojo
-                default:                        c = CRGB(0, 16, 16); break;
+        // Cliente BLE conectado: cian fijo.
+        r = 0; g = 32; b = 64;
+    } else {
+        switch (netcfg::mode()) {
+            case netcfg::Mode::PORTAL:
+                r = 0; g = 0; b = pulseWave(t, 5);
+                break;
+            case netcfg::Mode::CONNECTING: {
+                uint8_t w = pulseWave(t, 5);
+                r = w; g = w; b = 0;
+                break;
             }
-            break;
+            case netcfg::Mode::CONNECTED:
+                switch (motor::state()) {
+                    case motor::State::IDLE:        r = 0;  g = 32; b = 0;  break;
+                    case motor::State::MOVING_UP:
+                    case motor::State::MOVING_DOWN: r = 0;  g = pulseWave(t, 3); b = 0; break;
+                    case motor::State::CALIBRATING: r = 64; g = 32; b = 0;  break;
+                    case motor::State::FAULT:       r = 96; g = 0;  b = 0;  break;
+                    default:                        r = 0;  g = 16; b = 16; break;
+                }
+                break;
+            default:
+                r = 16; g = 0; b = 16;
+                break;
         }
-        default:
-            c = CRGB(16, 0, 16);  // morado: cualquier otro
-            break;
     }
-    s_leds[0] = c;
-    FastLED.show();
+    s_led->setColor(r, g, b);
+    s_led->flush(t);
 }
 
-static void handleBtn(Btn& b, bool isUp) {
-    if (b.pin < 0) return;
-    bool now = readBtn(b);
-    uint32_t t = millis();
-    if (now != b.last && (t - b.lastChange) > BUTTON_DEBOUNCE_MS) {
-        b.lastChange = t;
-        b.last = now;
+static bool isMotorMoving() {
+    motor::State st = motor::state();
+    return st == motor::State::MOVING_UP ||
+           st == motor::State::MOVING_DOWN ||
+           st == motor::State::CALIBRATING ||
+           st == motor::State::HOMING;
+}
 
-        if (now) {
+// Devuelve true en flanco de liberación corta (no long-press ni bootIgnored).
+static bool pollBtn(Btn& b, uint32_t t, bool& shortReleased) {
+    shortReleased = false;
+    if (b.pin < 0) return false;
+    bool raw = readBtnRaw(b);
+    if (raw != b.lastRaw) {
+        b.lastRaw    = raw;
+        b.lastChange = t;
+    }
+    if (raw != b.last && (t - b.lastChange) >= BUTTON_DEBOUNCE_MS) {
+        b.last = raw;
+        if (raw) {
             b.pressedAt   = t;
             b.longHandled = false;
-            // pulsación corta: arrancar movimiento
-            if (isUp) motor::jogUp();
-            else      motor::jogDown();
         } else {
-            // soltar: si fue una pulsación corta y el motor sigue moviéndose,
-            // déjalo terminar; si fue larga, ya se gestionó.
-            (void)0;
+            if (!b.bootIgnored && !b.longHandled) {
+                shortReleased = true;
+            }
+            b.bootIgnored = false;
+            b.longHandled = false;
         }
     }
-    if (now && !b.longHandled && (t - b.pressedAt) > BUTTON_LONGPRESS_MS) {
-        b.longHandled = true;
-        if (s_up.last && s_dn.last) {
-            // pulsación larga simultánea de los dos = forzar portal WiFi
-            Serial.println("[UI] Long-press en ambos botones → portal WiFi");
+    return b.last;
+}
+
+static void handleButtons() {
+#if defined(BUTTON_MODE_NONE)
+    return;
+#elif defined(BUTTON_MODE_1)
+    uint32_t t = millis();
+    bool upRel = false;
+    bool upNow = pollBtn(s_up, t, upRel);
+    if (upRel) {
+        if (isMotorMoving()) {
+            motor::stop();
+        } else if (s_singleNextDown) {
+            motor::jogDown();
+            s_singleNextDown = false;
+        } else {
+            motor::jogUp();
+            s_singleNextDown = true;
+        }
+    }
+    if (upNow && !s_up.bootIgnored && !s_up.longHandled &&
+        (t - s_up.pressedAt) >= BUTTON_LONGPRESS_MS) {
+        s_up.longHandled = true;
+        Serial.println("[UI] Long-press 1-botón → reactivar BLE");
+        bleprov::start();
+    }
+#else
+    uint32_t t = millis();
+    bool upRel = false, dnRel = false, stRel = false;
+    bool upNow = pollBtn(s_up, t, upRel);
+    bool dnNow = pollBtn(s_dn, t, dnRel);
+  #if defined(BUTTON_MODE_3)
+    pollBtn(s_st, t, stRel);
+    if (stRel) motor::stop();
+  #endif
+
+    // Pulsación larga simultánea UP+DOWN >= 800ms -> forzar portal WiFi (sin doble disparo)
+    if (upNow && dnNow && !s_up.bootIgnored && !s_dn.bootIgnored &&
+        !s_up.longHandled && !s_dn.longHandled) {
+        uint32_t bothSince = (s_up.pressedAt > s_dn.pressedAt) ? s_up.pressedAt : s_dn.pressedAt;
+        if ((t - bothSince) >= BUTTON_LONGPRESS_MS) {
+            s_up.longHandled = true;
+            s_dn.longHandled = true;
+            Serial.println("[UI] Long-press UP+DOWN → portal WiFi");
             netcfg::forcePortal();
-        } else if (isUp) {
-            // pulsación larga del botón "subir" = encender BLE de provisioning
-            Serial.println("[UI] Long-press subir → reactivar BLE");
-            bleprov::start();
         }
+    } else if (upNow && !dnNow && !s_up.bootIgnored && !s_up.longHandled &&
+               (t - s_up.pressedAt) >= BUTTON_LONGPRESS_MS) {
+        s_up.longHandled = true;
+        Serial.println("[UI] Long-press UP → reactivar BLE");
+        bleprov::start();
     }
+
+    // Pulsación corta en liberación: si está moviéndose detiene, si no arranca.
+    if (upRel) {
+        if (isMotorMoving()) motor::stop();
+        else                 motor::jogUp();
+    }
+    if (dnRel) {
+        if (isMotorMoving()) motor::stop();
+        else                 motor::jogDown();
+    }
+#endif
 }
 
 void loop() {
-    handleBtn(s_up, true);
-    handleBtn(s_dn, false);
+    handleButtons();
     updateLed();
 }
 

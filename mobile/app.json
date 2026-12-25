@@ -3,21 +3,25 @@
     "name": "AutoRoller",
     "slug": "autoroller",
     "scheme": "autoroller",
-    "version": "1.0.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "newArchEnabled": true,
+    "newArchEnabled": false,
     "icon": "./assets/icon.png",
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#050811"
+      "backgroundColor": "#0B1120"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
     },
     "android": {
       "package": "com.autoroller.app",
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#050811"
+        "backgroundColor": "#0B1120"
       },
       "permissions": [
         "android.permission.BLUETOOTH_SCAN",
@@ -34,23 +38,32 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSBluetoothAlwaysUsageDescription": "AutoRoller usa Bluetooth para configurar nodos.",
-        "NSLocalNetworkUsageDescription": "AutoRoller usa la red local para controlar tus nodos."
+        "NSLocalNetworkUsageDescription": "AutoRoller usa la red local para controlar tus nodos.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "NSBonjourServices": [
+          "_autoroller._tcp",
+          "_http._tcp"
+        ]
       }
     },
     "plugins": [
       "expo-router",
+      "expo-secure-store",
       [
         "react-native-ble-plx",
         {
           "isBackgroundEnabled": false,
-          "neverForLocation": false
+          "neverForLocation": true
         }
       ],
       [
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 26
+            "minSdkVersion": 26,
+            "usesCleartextTraffic": true
           }
         }
       ]

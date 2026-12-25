@@ -6,8 +6,11 @@ import { View } from 'react-native';
 import { colors } from '@/lib/colors';
 
 export function SignalIcon({ rssi }: { rssi: number }) {
-    // -30 muy fuerte, -90 muy débil
-    const lvl = rssi > -55 ? 4 : rssi > -65 ? 3 : rssi > -75 ? 2 : rssi > -85 ? 1 : 0;
+    // -30 muy fuerte, -90 muy débil; 0 = desconocido
+    const lvl =
+        rssi === 0 || !Number.isFinite(rssi)
+            ? 0
+            : rssi > -55 ? 4 : rssi > -65 ? 3 : rssi > -75 ? 2 : rssi > -85 ? 1 : 0;
     const heights = [4, 7, 10, 13];
     return (
         <View className="flex-row items-end" style={{ height: 14 }}>

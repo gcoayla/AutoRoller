@@ -4,11 +4,14 @@
 
 #pragma once
 
+#include <stdint.h>
+
 #include "storage.h"
 
 namespace scheduler {
 
 void begin(storage::Settings& settings);
+void resetSlot(uint8_t idx);
 void loop();
 
 }  // namespace scheduler

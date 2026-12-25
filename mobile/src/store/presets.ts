@@ -18,6 +18,8 @@ type State = {
 
     /** Llamar cuando un dispositivo se borra para no dejar referencias. */
     pruneDevice: (deviceId: string) => void;
+    /** Llamar al vaciar toda la lista de dispositivos para evitar ítems huérfanos. */
+    pruneAllDevices: () => void;
 };
 
 const newId = () =>
@@ -71,6 +73,11 @@ export const usePresets = create<State>()(
                         ...p,
                         items: p.items.filter((it) => it.deviceId !== deviceId),
                     })),
+                })),
+
+            pruneAllDevices: () =>
+                set((s) => ({
+                    presets: s.presets.map((p) => ({ ...p, items: [] })),
                 })),
         }),
         {

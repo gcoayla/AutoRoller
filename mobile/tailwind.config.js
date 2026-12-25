@@ -22,7 +22,7 @@ module.exports = {
                 muted:     '#7B89A6',
             },
             fontFamily: {
-                mono: ['SpaceMono', 'monospace'],
+                mono: ['monospace'],
             },
             borderRadius: {
                 xl2: '20px',

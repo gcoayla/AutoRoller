@@ -76,11 +76,20 @@ function BleAdd() {
     const [scanning, setScanning] = useState(false);
     const [items, setItems] = useState<ScanItem[]>([]);
     const stopRef = useRef<(() => void) | null>(null);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const toast = useUi((s) => s.push);
 
-    useEffect(() => () => { stopRef.current?.(); }, []);
+    const stopScan = () => {
+        if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+        stopRef.current?.();
+        stopRef.current = null;
+        setScanning(false);
+    };
+
+    useEffect(() => () => { stopScan(); }, []);
 
     const startScan = async () => {
+        stopScan();
         const ok = await ble.requestPermissions();
         if (!ok) {
             toast('Permisos Bluetooth denegados', 'error');
@@ -88,10 +97,18 @@ function BleAdd() {
         }
         setItems([]);
         setScanning(true);
-        stopRef.current = ble.scan((d) =>
-            setItems((prev) => (prev.find((p) => p.id === d.id) ? prev : [...prev, d])),
-        8000);
-        setTimeout(() => setScanning(false), 8000);
+        stopRef.current = ble.scan(
+            (d) => setItems((prev) => (prev.find((p) => p.id === d.id) ? prev : [...prev, d])),
+            8000,
+            (err) => {
+                toast(`Error Bluetooth: ${err.message}`, 'error');
+                stopScan();
+            },
+        );
+        timerRef.current = setTimeout(() => {
+            timerRef.current = null;
+            setScanning(false);
+        }, 8000);
     };
 
     return (
@@ -134,7 +151,10 @@ function BleAdd() {
                 items.map((it) => (
                     <Pressable
                         key={it.id}
-                        onPress={() => router.push({ pathname: '/ble-setup', params: { id: it.id, name: it.name } })}
+                        onPress={() => {
+                            stopScan();
+                            router.push({ pathname: '/ble-setup', params: { id: it.id, name: it.name } });
+                        }}
                         android_ripple={{ color: 'rgba(255,255,255,0.05)' }}
                     >
                         <Card className="mb-2 flex-row items-center justify-between">
@@ -166,26 +186,41 @@ function WifiAdd() {
     const toast = useUi((s) => s.push);
 
     const onAdd = async () => {
-        const value = host.trim().replace(/^https?:\/\//, '').replace(/\/$/, '');
+        const value = host.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+        const cleanToken = token.trim();
         if (!value) {
             toast('Introduce un hostname o IP', 'error');
             return;
         }
         setBusy(true);
         try {
-            const status = await api.status(value, token || undefined);
-            const id = `wifi-${value}`;
+            const status = await api.status(value, cleanToken || undefined);
+            if (status.auth_required && !cleanToken) {
+                toast('Este nodo requiere un API Token', 'error');
+                return;
+            }
+            if (status.auth_required && cleanToken) {
+                // Valida el token contra /api/config (protegido en v1.2.0).
+                await api.config(value, cleanToken);
+            }
+            const id = `wifi-${value.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
             add({
                 id,
                 hostname: status.device || value,
-                ip: status.wifi_ip || (value.match(/^\d/) ? value : undefined),
-                apiToken: token || undefined,
+                ip: status.wifi_ip && status.wifi_ip !== '0.0.0.0'
+                    ? status.wifi_ip
+                    : (value.match(/^\d/) ? value : undefined),
+                apiToken: cleanToken || undefined,
                 addedAt: Date.now(),
             });
             toast('Dispositivo añadido', 'ok');
-            router.replace(`/device/${id}`);
+            router.replace({ pathname: '/device/[id]', params: { id } });
         } catch (e: any) {
-            toast(`No responde: ${e.message}`, 'error');
+            if (e?.name === 'UnauthorizedError') {
+                toast('API Token inválido o requerido', 'error');
+            } else {
+                toast(`No responde: ${e.message}`, 'error');
+            }
         } finally {
             setBusy(false);
         }

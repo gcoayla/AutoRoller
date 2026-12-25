@@ -10,14 +10,22 @@
 <body>
     <header>
         <h1>AutoRoller</h1>
-        <span id="device-name" class="muted">—</span>
+        <div class="header-meta">
+            <span id="device-name" class="muted">—</span>
+            <button id="btn-token" class="ghost tiny" type="button" title="Configurar token de API">Token</button>
+        </div>
     </header>
 
     <main>
+        <div id="auth-banner" class="banner hidden">
+            <span id="auth-banner-text">Se requiere token de API para controlar este nodo.</span>
+            <button id="btn-auth-retry" class="tiny warn" type="button">Introducir</button>
+        </div>
+
         <section class="card">
             <div class="curtain-viz" aria-hidden="true">
-                <div id="curtain" class="curtain"></div>
                 <div class="window"></div>
+                <div id="curtain" class="curtain"></div>
             </div>
 
             <div class="status-row">
@@ -25,31 +33,101 @@
                 <span id="position-label" class="muted">0 %</span>
             </div>
 
+            <div class="badge-row">
+                <span id="calib-badge" class="pill neutral">Sin calibrar</span>
+                <span id="steps-badge" class="pill neutral">0 / 0 pasos</span>
+                <span id="hw-badge" class="pill neutral">—</span>
+            </div>
+
             <div class="slider-row">
-                <input id="slider" type="range" min="0" max="100" step="1" value="0" />
+                <input id="slider" type="range" min="0" max="100" step="1" value="0" aria-label="Posición del estor" />
             </div>
 
             <div class="button-row">
-                <button id="btn-up"   class="primary">▲ Subir</button>
-                <button id="btn-stop" class="warn">■ Parar</button>
-                <button id="btn-down" class="primary">▼ Bajar</button>
+                <button id="btn-up"   class="primary" type="button">▲ Subir</button>
+                <button id="btn-stop" class="warn"    type="button">■ Parar</button>
+                <button id="btn-down" class="primary" type="button">▼ Bajar</button>
             </div>
         </section>
 
         <section class="card">
+            <h2>Calibración manual</h2>
+            <p class="small muted">Lleva el estor al tope superior y márcalo como 0%. Luego bájalo al tope inferior y márcalo como 100%.</p>
+            <div class="button-row">
+                <button id="btn-set-here-0"   class="ghost" type="button">Marcar arriba 0%</button>
+                <button id="btn-set-here-max" class="ghost" type="button">Marcar abajo 100%</button>
+                <button id="btn-calibrate"    class="ghost" type="button">Auto-calibrar</button>
+            </div>
+        </section>
+
+        <section class="card">
+            <h2>Favoritas</h2>
+            <div id="favorites-list" class="small muted">Cargando…</div>
+            <button id="btn-add-fav" class="ghost tiny" type="button" style="margin-top:6px">+ Guardar / editar favorita</button>
+        </section>
+
+        <section class="card">
+            <h2>Horarios</h2>
+            <div id="schedules-list" class="small muted">Cargando…</div>
+            <button id="btn-add-sched" class="ghost tiny" type="button" style="margin-top:6px">+ Añadir / editar horario</button>
+        </section>
+
+        <section class="card">
             <h2>Configuración</h2>
+
             <details>
-                <summary>WiFi</summary>
+                <summary>WiFi &amp; Identidad</summary>
                 <button id="btn-scan-wifi" class="ghost" type="button">Buscar redes</button>
                 <div id="wifi-list"></div>
                 <label>SSID
                     <input id="wifi_ssid" type="text" autocomplete="off" />
                 </label>
-                <label>Contraseña
-                    <input id="wifi_password" type="password" autocomplete="new-password" />
+                <label>Contraseña WiFi
+                    <input id="wifi_password" type="password" autocomplete="new-password" placeholder="Dejar vacío para mantener" />
+                </label>
+                <label class="inline-check">
+                    <input id="clear_wifi_password" type="checkbox" /> Borrar contraseña WiFi guardada
                 </label>
                 <label>Hostname (mDNS: <code>.local</code>)
                     <input id="hostname" type="text" />
+                </label>
+            </details>
+
+            <details>
+                <summary>Motor &amp; Límites</summary>
+                <label>Modo de mecanismo
+                    <select id="mechanism_type">
+                        <option value="0">Chain puller (cadena de bolitas)</option>
+                        <option value="1">In-tube (motor en tubo)</option>
+                    </select>
+                </label>
+                <div class="grid-2">
+                    <label>Límite apertura (%)
+                        <input id="limit_open" type="number" min="0" max="99" />
+                    </label>
+                    <label>Límite cierre (%)
+                        <input id="limit_close" type="number" min="1" max="100" />
+                    </label>
+                </div>
+                <div class="grid-2">
+                    <label>Velocidad máx (Hz)
+                        <input id="max_speed_hz" type="number" min="100" max="50000" />
+                    </label>
+                    <label>Aceleración (Hz/s)
+                        <input id="accel_hz_per_s" type="number" min="100" max="100000" />
+                    </label>
+                </div>
+                <label>Brillo LED (0 = modo noche apagado, 255 = máx)
+                    <input id="led_brightness" type="number" min="0" max="255" />
+                </label>
+                <label class="row">
+                    <input id="invert_direction" type="checkbox" /> Invertir dirección
+                </label>
+                <label class="row">
+                    <input id="use_endstops" type="checkbox" /> Usar finales de carrera / StallGuard
+                </label>
+                <label class="row">
+                    <input id="hold_torque" type="checkbox" /> Par de retención en reposo (mantener energizado)
                 </label>
             </details>
 
@@ -58,50 +136,94 @@
                 <label class="row">
                     <input id="mqtt_enabled" type="checkbox" /> Activar MQTT
                 </label>
-                <label>Broker
-                    <input id="mqtt_host" type="text" placeholder="192.168.1.10" />
+                <label class="row">
+                    <input id="mqtt_tls" type="checkbox" /> Usar TLS (MQTTS)
                 </label>
-                <label>Puerto
-                    <input id="mqtt_port" type="number" value="1883" />
-                </label>
+                <div class="grid-2">
+                    <label>Broker
+                        <input id="mqtt_host" type="text" placeholder="192.168.1.10" />
+                    </label>
+                    <label>Puerto
+                        <input id="mqtt_port" type="number" min="1" max="65535" />
+                    </label>
+                </div>
                 <label>Usuario
                     <input id="mqtt_user" type="text" />
                 </label>
-                <label>Contraseña
-                    <input id="mqtt_password" type="password" />
+                <label>Contraseña MQTT
+                    <input id="mqtt_password" type="password" autocomplete="new-password" placeholder="Dejar vacío para mantener" />
+                </label>
+                <label class="inline-check">
+                    <input id="clear_mqtt_password" type="checkbox" /> Borrar contraseña MQTT guardada
                 </label>
                 <label>Topic base
-                    <input id="mqtt_base_topic" type="text" value="autoroller" />
+                    <input id="mqtt_base_topic" type="text" placeholder="autoroller" />
                 </label>
             </details>
 
             <details>
-                <summary>Motor</summary>
-                <label class="row">
-                    <input id="invert_direction" type="checkbox" /> Invertir dirección
+                <summary>Seguridad &amp; BLE</summary>
+                <label>Token de API HTTP
+                    <input id="api_token" type="password" autocomplete="new-password" placeholder="Dejar vacío para mantener" />
+                </label>
+                <label class="inline-check">
+                    <input id="clear_api_token" type="checkbox" /> Borrar token de API (dejar abierto)
                 </label>
                 <label class="row">
-                    <input id="use_endstops" type="checkbox" /> Usar finales de carrera
+                    <input id="ble_enabled" type="checkbox" /> Habilitar BLE
                 </label>
-                <label>Velocidad máx (Hz)
-                    <input id="max_speed_hz" type="number" />
+                <label>Política BLE
+                    <select id="ble_policy">
+                        <option value="0">Siempre encendido</option>
+                        <option value="1">Apagar al conectar WiFi</option>
+                        <option value="2">Apagar tras 5 min</option>
+                        <option value="3">Deshabilitado</option>
+                    </select>
                 </label>
-                <label>Aceleración (Hz/s)
-                    <input id="accel_hz_per_s" type="number" />
+                <label>Passkey BLE (0 o 6 dígitos: 100000–999999)
+                    <input id="ble_passkey" type="number" min="0" max="999999" placeholder="Dejar vacío para mantener" />
                 </label>
+                <label class="inline-check">
+                    <input id="clear_ble_passkey" type="checkbox" /> Quitar PIN BLE (poner a 0)
+                </label>
+                <div class="button-row two">
+                    <button id="btn-ble-on"  class="ghost" type="button">BLE ON</button>
+                    <button id="btn-ble-off" class="ghost" type="button">BLE OFF</button>
+                </div>
             </details>
 
-            <div class="button-row">
-                <button id="btn-save"        class="primary">Guardar</button>
-                <button id="btn-calibrate"   class="ghost">Calibrar</button>
-                <button id="btn-set-here-0"  class="ghost">Marcar 0 aquí</button>
-                <button id="btn-set-here-max" class="ghost">Marcar máx. aquí</button>
+            <details>
+                <summary>Hora &amp; NTP</summary>
+                <label class="row">
+                    <input id="ntp_enabled" type="checkbox" /> Sincronizar por NTP
+                </label>
+                <label>Servidor NTP
+                    <input id="ntp_server" type="text" placeholder="pool.ntp.org" />
+                </label>
+                <label>Zona horaria POSIX
+                    <input id="timezone" type="text" placeholder="CET-1CEST,M3.5.0/2,M10.5.0/3" />
+                </label>
+                <button id="btn-sync-browser-time" class="ghost" type="button">Fijar hora desde este navegador</button>
+            </details>
+
+            <details>
+                <summary>Actualización OTA</summary>
+                <label>Archivo de firmware (.bin)
+                    <input id="ota-file" type="file" accept=".bin,application/octet-stream" />
+                </label>
+                <button id="btn-ota-upload" class="primary" type="button">Subir firmware</button>
+                <progress id="ota-progress" value="0" max="100" hidden></progress>
+                <div id="ota-status" class="small muted"></div>
+            </details>
+
+            <div class="button-row two" style="margin-top:12px">
+                <button id="btn-save" class="primary" type="button" disabled>Guardar configuración</button>
+                <button id="btn-reboot" class="ghost" type="button">Reiniciar</button>
             </div>
 
-            <div class="button-row danger">
-                <button id="btn-forget-wifi"   class="danger">Olvidar WiFi</button>
-                <button id="btn-factory-reset" class="danger">Reset de fábrica</button>
-                <button id="btn-reboot"        class="ghost">Reiniciar</button>
+            <div class="button-row two danger">
+                <button id="btn-forget-wifi"   class="danger" type="button">Olvidar WiFi</button>
+                <button id="btn-factory-reset" class="danger" type="button">Reset de fábrica</button>
             </div>
         </section>
 
@@ -111,10 +233,10 @@
                 · SSID <span id="ssid">·</span> · RSSI <span id="rssi">·</span> dBm
             </p>
             <p>
-                Hora del nodo <span id="time">—</span> · BLE <span id="ble">—</span>
-                · Uptime <span id="uptime">—</span>
+                Hora <span id="time">—</span> · MQTT <span id="mqtt-state">—</span>
+                · BLE <span id="ble">—</span> · Uptime <span id="uptime">—</span>
             </p>
-            <p>API: <a href="/api/status">/api/status</a> · WebSocket en <code>/ws</code></p>
+            <p>API: <a href="/api/status">/api/status</a> · WebSocket <code>/ws</code></p>
         </section>
     </main>
 

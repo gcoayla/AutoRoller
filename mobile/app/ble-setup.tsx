@@ -1,7 +1,7 @@
 // Wizard de provisionamiento por BLE.
-// Guía al usuario paso a paso: conectar → escoger WiFi → MQTT (opcional) → fin.
+// Guía al usuario paso a paso: conectar → identidad → WiFi → extras → listo.
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,7 +16,7 @@ import { SignalIcon } from '@/components/SignalIcon';
 import { Switch } from '@/components/Switch';
 import { BleSession } from '@/lib/ble';
 import { colors } from '@/lib/colors';
-import type { WifiNetwork } from '@/lib/types';
+import type { SavedDevice, WifiNetwork } from '@/lib/types';
 import { useDevices } from '@/store/devices';
 import { useRooms } from '@/store/rooms';
 import { useUi } from '@/store/ui';
@@ -30,22 +30,46 @@ export default function BleSetupScreen() {
     const isReconfig = !!existing;
     const [step, setStep] = useState<Step>('connecting');
     const [session, setSession] = useState<BleSession | null>(null);
+    const sessionRef = useRef<BleSession | null>(null);
+
     const [hostname, setHostname] = useState(String(name || 'autoroller'));
     const [networks, setNetworks] = useState<WifiNetwork[]>([]);
     const [scanning, setScanning] = useState(false);
     const [ssid, setSsid]         = useState('');
     const [pass, setPass]         = useState('');
+    const [origWifiPassSet, setOrigWifiPassSet] = useState(false);
+
     const [mqttOn, setMqttOn]     = useState(false);
+    const [mqttTls, setMqttTls]   = useState(false);
     const [mqttHost, setMqttHost] = useState('');
     const [mqttPort, setMqttPort] = useState('1883');
     const [mqttBase, setMqttBase] = useState('autoroller');
     const [mqttUser, setMqttUser] = useState('');
     const [mqttPass, setMqttPass] = useState('');
-    const [tz, setTz]             = useState('CET-1CEST,M3.5.0/2,M10.5.0/3');
-    const [resultIp, setResultIp] = useState<string | undefined>();
-    const [roomId, setRoomId]     = useState<string | undefined>(undefined);
-    const [limOpen, setLimOpen]   = useState(0);
-    const [limClose, setLimClose] = useState(100);
+
+    const [ntpServer, setNtpServer] = useState('pool.ntp.org');
+    const [tz, setTz]               = useState('CET-1CEST,M3.5.0/2,M10.5.0/3');
+    const [resultIp, setResultIp]   = useState<string | undefined>();
+    const [roomId, setRoomId]       = useState<string | undefined>(undefined);
+    const [limOpen, setLimOpen]     = useState(0);
+    const [limClose, setLimClose]   = useState(100);
+    const [rebooted, setRebooted]   = useState(false);
+    const [busy, setBusy]           = useState(false);
+
+    // Captura valores iniciales en reconfiguración para no pisar campos que no se tocaron.
+    const origCfgRef = useRef<{
+        hostname?: string;
+        mqtt_enabled?: boolean;
+        mqtt_tls?: boolean;
+        mqtt_host?: string;
+        mqtt_port?: number;
+        mqtt_user?: string;
+        mqtt_base_topic?: string;
+        ntp_server?: string;
+        timezone?: string;
+        limit_open?: number;
+        limit_close?: number;
+    } | null>(null);
 
     const add    = useDevices((s) => s.add);
     const update = useDevices((s) => s.update);
@@ -53,54 +77,72 @@ export default function BleSetupScreen() {
 
     // ---- conexión inicial -------------------------------------------------
     useEffect(() => {
-        let s: BleSession | null = null;
+        let cancelled = false;
+        let localSession: BleSession | null = null;
+
         (async () => {
             try {
-                s = await BleSession.connect(String(id));
-                setSession(s);
-                // En reconfiguración saltamos directo a "wifi" tras leer la
-                // config actual y pre-rellenar campos.
+                const connected = await BleSession.connect(String(id));
+                if (cancelled) {
+                    await connected.disconnect().catch(() => {});
+                    return;
+                }
+                localSession = connected;
+                sessionRef.current = connected;
+                setSession(connected);
+
                 if (isReconfig) {
                     try {
-                        const cfg: any = await s.getConfig();
+                        const cfg: any = await connected.getConfig();
+                        if (cancelled) return;
+                        origCfgRef.current = cfg || {};
                         if (cfg?.hostname) setHostname(cfg.hostname);
-                        if (cfg?.mqtt_enabled) {
-                            setMqttOn(true);
-                            if (cfg.mqtt_host)       setMqttHost(cfg.mqtt_host);
-                            if (cfg.mqtt_port)       setMqttPort(String(cfg.mqtt_port));
-                            if (cfg.mqtt_user)       setMqttUser(cfg.mqtt_user);
-                            if (cfg.mqtt_base_topic) setMqttBase(cfg.mqtt_base_topic);
-                        }
-                        if (cfg?.timezone) setTz(cfg.timezone);
+                        if (cfg?.wifi_ssid) setSsid(cfg.wifi_ssid);
+                        if (cfg?.wifi_password_set) setOrigWifiPassSet(true);
+                        if (cfg?.mqtt_enabled !== undefined) setMqttOn(!!cfg.mqtt_enabled);
+                        if (cfg?.mqtt_tls !== undefined) setMqttTls(!!cfg.mqtt_tls);
+                        if (cfg?.mqtt_host)       setMqttHost(cfg.mqtt_host);
+                        if (cfg?.mqtt_port)       setMqttPort(String(cfg.mqtt_port));
+                        if (cfg?.mqtt_user)       setMqttUser(cfg.mqtt_user);
+                        if (cfg?.mqtt_base_topic) setMqttBase(cfg.mqtt_base_topic);
+                        if (cfg?.ntp_server)      setNtpServer(cfg.ntp_server);
+                        if (cfg?.timezone)        setTz(cfg.timezone);
                         if (typeof cfg?.limit_open  === 'number') setLimOpen(cfg.limit_open);
                         if (typeof cfg?.limit_close === 'number') setLimClose(cfg.limit_close);
-                        // roomId vive en la app, no en el firmware: leemos
-                        // del SavedDevice si está.
-                        try {
-                            const cur = useDevices.getState().devices.find((d) => d.id === existing);
-                            if (cur?.roomId) setRoomId(cur.roomId);
-                        } catch {}
+
+                        const cur = useDevices.getState().devices.find((d) => d.id === existing);
+                        if (cur?.roomId) setRoomId(cur.roomId);
                     } catch {}
+                    if (cancelled) return;
                     setStep('wifi');
-                    // disparamos el escaneo
-                    s.scanWifi().then((r: any) => {
-                        const list = (r.networks || []).sort(
-                            (a: any, b: any) => b.rssi - a.rssi,
-                        );
-                        setNetworks(list);
-                    }).catch(() => {});
+                    setScanning(true);
+                    connected.scanWifi()
+                        .then((r: any) => {
+                            if (cancelled) return;
+                            const list = (r.networks || []).slice().sort(
+                                (a: any, b: any) => b.rssi - a.rssi,
+                            );
+                            setNetworks(list);
+                        })
+                        .catch(() => {})
+                        .finally(() => { if (!cancelled) setScanning(false); });
                 } else {
                     setStep('identity');
                 }
             } catch (e: any) {
+                if (cancelled) return;
                 toast(`No se pudo conectar: ${e.message}`, 'error');
                 router.back();
             }
         })();
+
         return () => {
+            cancelled = true;
+            const s = localSession ?? sessionRef.current;
+            sessionRef.current = null;
             s?.disconnect().catch(() => {});
         };
-    }, [id, toast, isReconfig]);
+    }, [id, existing, isReconfig, toast]);
 
     // ---- escaneo WiFi -----------------------------------------------------
     const scanWifi = async () => {
@@ -108,7 +150,7 @@ export default function BleSetupScreen() {
         setScanning(true);
         try {
             const r = await session.scanWifi();
-            const list: WifiNetwork[] = (r.networks || []).sort(
+            const list: WifiNetwork[] = (r.networks || []).slice().sort(
                 (a: WifiNetwork, b: WifiNetwork) => b.rssi - a.rssi,
             );
             setNetworks(list);
@@ -122,59 +164,91 @@ export default function BleSetupScreen() {
     // ---- guardar y avanzar ------------------------------------------------
     const saveIdentity = async () => {
         if (!session) return;
+        const cleanHost = hostname.trim();
+        if (!cleanHost) {
+            toast('Introduce un hostname válido', 'error');
+            return;
+        }
+        setBusy(true);
         try {
-            await session.setHostname(hostname);
+            await session.setHostname(cleanHost);
+            setHostname(cleanHost);
             setStep('wifi');
             scanWifi();
         } catch (e: any) {
             toast(e.message, 'error');
+        } finally {
+            setBusy(false);
         }
     };
 
     const saveWifi = async () => {
         if (!session) return;
-        if (!ssid.trim()) {
+        const cleanSsid = ssid.trim();
+        if (!cleanSsid) {
             toast('Selecciona o escribe un SSID', 'error');
             return;
         }
+        setBusy(true);
         try {
-            await session.setWifi(ssid.trim(), pass);
+            // En reconfiguración, no enviamos password vacío si ya había uno guardado.
+            const shouldSendPass = pass.length > 0 || !isReconfig || !origWifiPassSet;
+            await session.setWifi(cleanSsid, shouldSendPass ? pass : undefined);
             setStep('extras');
         } catch (e: any) {
             toast(e.message, 'error');
+        } finally {
+            setBusy(false);
         }
     };
 
     const saveExtras = async () => {
         if (!session) return;
+        setBusy(true);
         try {
+            const orig = origCfgRef.current;
+
             if (mqttOn) {
-                await session.setMqtt({
+                const parsedPort = Number.parseInt(mqttPort, 10);
+                const port = Number.isFinite(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+                    ? parsedPort
+                    : (orig?.mqtt_port ?? (mqttTls ? 8883 : 1883));
+                const mqttPayload: Record<string, any> = {
                     enabled: true,
-                    host: mqttHost,
-                    port: Number(mqttPort) || 1883,
-                    user: mqttUser,
-                    password: mqttPass,
-                    base_topic: mqttBase,
-                });
-            } else {
+                    tls: mqttTls,
+                    host: mqttHost.trim(),
+                    port,
+                    base_topic: mqttBase.trim() || 'autoroller',
+                };
+                if (mqttUser.trim().length > 0 || !isReconfig) {
+                    mqttPayload.user = mqttUser.trim();
+                }
+                if (mqttPass.length > 0) {
+                    mqttPayload.password = mqttPass;
+                }
+                await session.setMqtt(mqttPayload);
+            } else if (!isReconfig || orig?.mqtt_enabled) {
+                // Solo desactiva MQTT sin borrar usuario/contraseña/host previos.
                 await session.setMqtt({ enabled: false });
             }
-            await session.setTime({
-                enabled: true,
-                server: 'pool.ntp.org',
-                timezone: tz,
-            });
-            // Aplicamos límites siempre (incluso 0/100): si el usuario quita
-            // los topes en una reconfiguración, queremos que se aplique.
-            // Validamos que open < close por si acaso.
-            const safeOpen  = Math.min(limOpen, 99);
-            const safeClose = Math.max(limClose, safeOpen + 1);
-            await session.setMotor({
-                limit_open:  safeOpen,
-                limit_close: safeClose,
-            });
-            // pedimos info para conocer la IP final
+
+            const cleanNtp = ntpServer.trim() || orig?.ntp_server || 'pool.ntp.org';
+            const cleanTz = tz.trim() || orig?.timezone || 'CET-1CEST,M3.5.0/2,M10.5.0/3';
+            if (!isReconfig || cleanNtp !== orig?.ntp_server || cleanTz !== orig?.timezone) {
+                await session.setTime({
+                    enabled: true,
+                    server: cleanNtp,
+                    timezone: cleanTz,
+                });
+            }
+
+            const safeOpen  = Math.max(0, Math.min(99, Math.round(limOpen)));
+            const safeClose = Math.max(safeOpen + 1, Math.min(100, Math.round(limClose)));
+            if (!isReconfig || safeOpen !== orig?.limit_open || safeClose !== orig?.limit_close) {
+                await session.setLimits(safeOpen, safeClose);
+            }
+
+            // Pedimos info para conocer la IP final
             try {
                 const info: any = await session.info();
                 if (info?.wifi_ip && info.wifi_ip !== '0.0.0.0') {
@@ -184,25 +258,41 @@ export default function BleSetupScreen() {
             setStep('done');
         } catch (e: any) {
             toast(e.message, 'error');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const rebootNode = async () => {
+        if (!session) return;
+        setBusy(true);
+        try {
+            await session.reboot();
+            setRebooted(true);
+            toast('Reiniciando nodo para aplicar cambios...', 'ok');
+        } catch (e: any) {
+            toast(`No se pudo reiniciar: ${e.message}`, 'error');
+        } finally {
+            setBusy(false);
         }
     };
 
     const finish = () => {
         if (isReconfig && existing) {
-            // Actualizamos el dispositivo existente en lugar de crear otro.
-            update(String(existing), {
+            const patch: Partial<SavedDevice> = {
                 hostname,
-                ip: resultIp,
                 bleId: String(id),
                 roomId,
-            });
+            };
+            if (resultIp) patch.ip = resultIp;
+            update(String(existing), patch);
             toast('Reconfigurado', 'ok');
-            router.replace(`/device/${existing}`);
+            router.replace({ pathname: '/device/[id]', params: { id: String(existing) } });
             return;
         }
-        const localId = `ble-${id}`;
+        const safeId = `ble-${String(id).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
         add({
-            id: localId,
+            id: safeId,
             hostname,
             ip: resultIp,
             bleId: String(id),
@@ -210,7 +300,7 @@ export default function BleSetupScreen() {
             addedAt: Date.now(),
         });
         toast('Dispositivo configurado', 'ok');
-        router.replace(`/device/${localId}`);
+        router.replace({ pathname: '/device/[id]', params: { id: safeId } });
     };
 
     const stepIndex = useMemo(
@@ -230,14 +320,14 @@ export default function BleSetupScreen() {
                             Conectando vía Bluetooth...
                         </Text>
                         <Text className="text-muted text-sm mt-1 text-center">
-                            Establecer la sesión GATT y negociar MTU
+                            Estableciendo sesión GATT y negociando MTU
                         </Text>
                     </Card>
                 )}
 
                 {step === 'identity' && (
                     <Card>
-                        <Section title="Identifica el dispositivo" subtitle="Paso 1 de 3" />
+                        <Section title="Identifica el dispositivo" subtitle="Paso 2 de 5" />
                         <Field
                             label="Nombre"
                             placeholder="autoroller-salon"
@@ -246,7 +336,7 @@ export default function BleSetupScreen() {
                             autoCapitalize="none"
                             hint="También será su nombre mDNS (.local)"
                         />
-                        <Button label="Continuar" full onPress={saveIdentity} />
+                        <Button label="Continuar" full disabled={busy} onPress={saveIdentity} />
                     </Card>
                 )}
 
@@ -255,9 +345,9 @@ export default function BleSetupScreen() {
                         <Card className="mb-3">
                             <Section
                                 title="Conecta a tu WiFi"
-                                subtitle="Paso 2 de 3"
+                                subtitle="Paso 3 de 5"
                                 right={
-                                    <Pressable onPress={scanWifi} className="px-2 py-1.5 rounded-lg" style={{ backgroundColor: 'rgba(78,161,255,0.10)' }}>
+                                    <Pressable onPress={scanWifi} disabled={scanning} className="px-2 py-1.5 rounded-lg" style={{ backgroundColor: 'rgba(78,161,255,0.10)' }}>
                                         <Text className="text-primary text-xs font-semibold">
                                             {scanning ? 'Buscando...' : 'Re-escanear'}
                                         </Text>
@@ -269,10 +359,10 @@ export default function BleSetupScreen() {
                                     <ActivityIndicator color={colors.primary} />
                                 </View>
                             ) : (
-                                networks.map((n) => (
+                                networks.map((n, idx) => (
                                     <Pressable
-                                        key={`${n.ssid}-${n.channel}`}
-                                        onPress={() => setSsid(n.ssid)}
+                                        key={`${n.ssid || 'hidden'}-${n.channel}-${idx}`}
+                                        onPress={() => { if (n.ssid) setSsid(n.ssid); }}
                                         className="flex-row items-center justify-between py-2.5 border-b border-border"
                                         android_ripple={{ color: 'rgba(255,255,255,0.05)' }}
                                     >
@@ -283,7 +373,7 @@ export default function BleSetupScreen() {
                                             </Text>
                                         </View>
                                         <SignalIcon rssi={n.rssi} />
-                                        {ssid === n.ssid ? (
+                                        {n.ssid && ssid === n.ssid ? (
                                             <Ionicons
                                                 name="checkmark-circle"
                                                 size={18}
@@ -310,8 +400,9 @@ export default function BleSetupScreen() {
                                 onChangeText={setPass}
                                 secureTextEntry
                                 autoCapitalize="none"
+                                placeholder={isReconfig && origWifiPassSet ? 'Vacía = conservar actual' : ''}
                             />
-                            <Button label="Conectar" full onPress={saveWifi} />
+                            <Button label="Conectar" full disabled={busy} onPress={saveWifi} />
                         </Card>
                     </View>
                 )}
@@ -319,7 +410,7 @@ export default function BleSetupScreen() {
                 {step === 'extras' && (
                     <View>
                         <Card className="mb-3">
-                            <Section title="Límites de recorrido" subtitle="Paso 3 de 3 · Seguridad" />
+                            <Section title="Límites de recorrido" subtitle="Paso 4 de 5 · Seguridad" />
                             <Text className="text-muted text-sm mb-2">
                                 Define hasta dónde puede subir y bajar para no
                                 forzar la cortina. Puedes ajustarlos después.
@@ -342,11 +433,27 @@ export default function BleSetupScreen() {
                             />
                             {mqttOn ? (
                                 <>
-                                    <Field label="Host"      value={mqttHost} onChangeText={setMqttHost} placeholder="192.168.1.10" autoCapitalize="none" />
-                                    <Field label="Puerto"    value={mqttPort} onChangeText={setMqttPort} keyboardType="number-pad" />
+                                    <Switch
+                                        label="Usar TLS"
+                                        value={mqttTls}
+                                        onValueChange={(v) => {
+                                            setMqttTls(v);
+                                            if (v && mqttPort === '1883') setMqttPort('8883');
+                                            if (!v && mqttPort === '8883') setMqttPort('1883');
+                                        }}
+                                        hint="Recomendado con puerto 8883"
+                                    />
+                                    <Field label="Host"       value={mqttHost} onChangeText={setMqttHost} placeholder="192.168.1.10" autoCapitalize="none" />
+                                    <Field label="Puerto"     value={mqttPort} onChangeText={setMqttPort} keyboardType="number-pad" />
                                     <Field label="Topic base" value={mqttBase} onChangeText={setMqttBase} autoCapitalize="none" />
-                                    <Field label="Usuario"   value={mqttUser} onChangeText={setMqttUser} autoCapitalize="none" />
-                                    <Field label="Contraseña" value={mqttPass} onChangeText={setMqttPass} secureTextEntry />
+                                    <Field label="Usuario"    value={mqttUser} onChangeText={setMqttUser} autoCapitalize="none" />
+                                    <Field
+                                        label="Contraseña"
+                                        value={mqttPass}
+                                        onChangeText={setMqttPass}
+                                        secureTextEntry
+                                        placeholder={isReconfig ? 'Vacía = conservar actual' : ''}
+                                    />
                                 </>
                             ) : null}
                         </Card>
@@ -354,13 +461,19 @@ export default function BleSetupScreen() {
                         <Card>
                             <Section title="Hora / NTP" />
                             <Field
+                                label="Servidor NTP"
+                                value={ntpServer}
+                                onChangeText={setNtpServer}
+                                autoCapitalize="none"
+                            />
+                            <Field
                                 label="Zona horaria (POSIX)"
                                 value={tz}
                                 onChangeText={setTz}
                                 autoCapitalize="none"
                                 hint="Por defecto: Europa/Madrid"
                             />
-                            <Button label="Finalizar" full onPress={saveExtras} />
+                            <Button label={busy ? 'Guardando...' : 'Finalizar'} full disabled={busy} onPress={saveExtras} />
                         </Card>
                     </View>
                 )}
@@ -373,20 +486,39 @@ export default function BleSetupScreen() {
                         >
                             <Ionicons name="checkmark" size={32} color={colors.success} />
                         </View>
-                        <Text className="text-fg font-semibold text-lg">¡Listo!</Text>
+                        <Text className="text-fg font-semibold text-lg">¡Listo! · Paso 5 de 5</Text>
                         <Text className="text-muted text-sm text-center mt-2 mb-1">
                             {hostname} se ha configurado correctamente.
                         </Text>
                         {resultIp ? (
-                            <Text className="text-muted font-mono text-xs mb-4">
+                            <Text className="text-muted font-mono text-xs mb-2">
                                 IP: {resultIp}
                             </Text>
                         ) : (
-                            <Text className="text-muted text-xs mb-4">
+                            <Text className="text-muted text-xs mb-2">
                                 Conectándose a tu red...
                             </Text>
                         )}
-                        <Button label="Abrir dispositivo" full onPress={finish} />
+                        <Text className="text-muted text-xs text-center mb-4">
+                            Reinicia el nodo para que el nuevo hostname, WiFi, MQTT y NTP surtan efecto.
+                        </Text>
+                        <View className="w-full gap-2">
+                            {!rebooted ? (
+                                <Button
+                                    label="Reiniciar nodo ahora"
+                                    variant="ghost"
+                                    full
+                                    disabled={busy}
+                                    onPress={rebootNode}
+                                    icon={<Ionicons name="refresh" size={14} color={colors.fg} />}
+                                />
+                            ) : (
+                                <Text className="text-success text-xs text-center mb-1">
+                                    Reinicio enviado
+                                </Text>
+                            )}
+                            <Button label="Abrir dispositivo" full onPress={finish} />
+                        </View>
                     </Card>
                 )}
             </ScrollView>
@@ -440,7 +572,13 @@ function BleLimits({
 function BleRoomPicker({
     selected, onPick,
 }: { selected?: string; onPick: (id: string | undefined) => void }) {
-    const rooms = useRooms((s) => s.rooms.slice().sort((a, b) => a.order - b.order));
+    // Zustand v5: nunca devolver array nuevo dentro del selector (evita bucle infinito).
+    const rawRooms = useRooms((s) => s.rooms);
+    const rooms = useMemo(
+        () => rawRooms.slice().sort((a, b) => a.order - b.order),
+        [rawRooms],
+    );
+
     if (rooms.length === 0) {
         return (
             <Text className="text-muted text-sm">
@@ -511,7 +649,7 @@ function Stepper({ current }: { current: number }) {
                 const active = i === current;
                 return (
                     <React.Fragment key={label}>
-                        <View className="items-center" style={{ width: 32 }}>
+                        <View className="items-center" style={{ width: 42 }}>
                             <View
                                 className="w-7 h-7 rounded-full items-center justify-center"
                                 style={{
@@ -548,7 +686,7 @@ function Stepper({ current }: { current: number }) {
                         </View>
                         {i < steps.length - 1 ? (
                             <View
-                                className="flex-1 h-px mx-1"
+                                className="flex-1 h-px mx-0.5"
                                 style={{
                                     backgroundColor: i < current ? colors.success : colors.border,
                                 }}

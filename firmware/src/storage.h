@@ -20,10 +20,11 @@ struct ScheduleEntry {
 struct FavoritePreset {
     bool    enabled    = false;
     uint8_t target_pct = 0;       // 0..100 (se clampea con limit_open/close)
-    char    name[16]   = {0};     // 15 + nul
+    char    name[16]   = {0};     // 15 + nul (truncado en borde UTF-8)
 };
 
 constexpr size_t FAVORITES_COUNT = 6;
+constexpr size_t SCHEDULES_COUNT = 8;
 
 struct Settings {
     // Identidad
@@ -34,15 +35,17 @@ struct Settings {
     String wifi_password;
 
     // MQTT
-    bool   mqtt_enabled       = false;
-    String mqtt_host;
+    bool     mqtt_enabled     = false;
+    bool     mqtt_tls         = false;
+    String   mqtt_host;
     uint16_t mqtt_port        = 1883;
-    String mqtt_user;
-    String mqtt_password;
-    String mqtt_base_topic    = "autoroller";
+    String   mqtt_user;
+    String   mqtt_password;
+    String   mqtt_base_topic  = "autoroller";
 
     // Motor
     bool     invert_direction = false;
+    bool     hold_torque      = false;
     uint32_t max_speed_hz     = 2400;     // suave por defecto (chain-puller)
     uint32_t accel_hz_per_s   = 3000;
     int32_t  max_position     = 12000;    // pasos; el usuario calibra
@@ -57,9 +60,11 @@ struct Settings {
 
     // Límites de seguridad de recorrido (en % del recorrido calibrado).
     // 0% = totalmente arriba, 100% = totalmente abajo.
-    // Por defecto sin restricción (0..100).
     uint8_t  limit_open       = 0;
     uint8_t  limit_close      = 100;
+
+    // LED de estado (0..255; 0 = modo noche apagado)
+    uint8_t  led_brightness   = 64;
 
     // BLE
     bool     ble_enabled      = true;     // se puede apagar desde la web
@@ -75,7 +80,7 @@ struct Settings {
     String   timezone         = "CET-1CEST,M3.5.0/2,M10.5.0/3";
 
     // Programador
-    ScheduleEntry schedules[8];
+    ScheduleEntry schedules[SCHEDULES_COUNT];
 
     // Favoritas por dispositivo
     FavoritePreset favorites[FAVORITES_COUNT];
@@ -83,10 +88,12 @@ struct Settings {
 
 void begin();
 Settings load();
-void save(const Settings& s);
-void savePosition(int32_t position);
-void saveSchedules(const Settings& s);
-void saveFavorites(const Settings& s);
-void factoryReset();
+bool save(const Settings& s);
+bool savePosition(int32_t position);
+bool saveCalibration(int32_t max_pos, int32_t cur_pos, bool calibrated);
+bool saveSchedules(const Settings& s);
+bool saveFavorites(const Settings& s);
+void disablePositionWrites();
+bool factoryReset();
 
 }  // namespace storage

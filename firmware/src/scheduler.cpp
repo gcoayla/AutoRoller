@@ -5,44 +5,68 @@
 
 #include "config.h"
 #include "motor_controller.h"
+#include "settings_lock.h"
 #include "time_sync.h"
+#include "validation.h"
 
 namespace scheduler {
 
-static storage::Settings* s_settings = nullptr;
-
-// Marca por regla del último disparo (Unix). Evita duplicados durante el
-// retroceso horario de DST de otoño y posibles drifts del reloj.
-static time_t s_lastFired[SCHEDULER_MAX_ENTRIES] = { 0 };
-
-// No volvemos a disparar la misma regla en menos de 23 h.
-static const time_t MIN_INTERVAL_S = 23L * 3600L;
+static storage::Settings*          s_settings = nullptr;
+static validation::ScheduleFireMark s_lastFired[SCHEDULER_MAX_ENTRIES];
 
 void begin(storage::Settings& settings) {
     s_settings = &settings;
+    for (size_t i = 0; i < SCHEDULER_MAX_ENTRIES; ++i) {
+        s_lastFired[i].reset();
+    }
+}
+
+void resetSlot(uint8_t idx) {
+    if (idx >= SCHEDULER_MAX_ENTRIES) return;
+    SettingsLock l;
+    s_lastFired[idx].reset();
 }
 
 void loop() {
     if (!s_settings) return;
     if (!timesync::isSynced()) return;
 
+    // No interrumpir calibración ni disparar en estado de fallo.
+    motor::State mst = motor::state();
+    if (mst == motor::State::CALIBRATING || mst == motor::State::FAULT) return;
+
     time_t now = time(nullptr);
-    struct tm tm;
+    struct tm tm{};
     localtime_r(&now, &tm);
 
-    // tm_wday: 0=Dom..6=Sab → mapeo a 0=Lun..6=Dom (mismo formato que la web).
-    uint8_t dayBit = (tm.tm_wday == 0) ? 6 : (tm.tm_wday - 1);
+    // tm_wday: 0=Dom..6=Sab -> 0=Lun..6=Dom (mismo formato que la web).
+    uint8_t dayBit = (tm.tm_wday == 0) ? 6 : static_cast<uint8_t>(tm.tm_wday - 1);
+
+    storage::ScheduleEntry snapshot[SCHEDULER_MAX_ENTRIES];
+    {
+        SettingsLock l;
+        for (size_t i = 0; i < SCHEDULER_MAX_ENTRIES; ++i) {
+            snapshot[i] = s_settings->schedules[i];
+        }
+    }
 
     for (size_t i = 0; i < SCHEDULER_MAX_ENTRIES; ++i) {
-        const auto& e = s_settings->schedules[i];
+        const auto& e = snapshot[i];
         if (!e.enabled) continue;
-        if (e.hour   != tm.tm_hour)  continue;
-        if (e.minute != tm.tm_min)   continue;
+        if (e.hour != tm.tm_hour) continue;
+        if (e.minute != tm.tm_min) continue;
         if (!(e.days_mask & (1u << dayBit))) continue;
-        // Anti-doble-disparo (DST otoño hace que la hora local repita 02:00-02:59).
-        if (s_lastFired[i] != 0 && (now - s_lastFired[i]) < MIN_INTERVAL_S) continue;
 
-        s_lastFired[i] = now;
+        bool already = false;
+        {
+            SettingsLock l;
+            already = s_lastFired[i].alreadyFired(tm.tm_year, tm.tm_yday, tm.tm_hour, tm.tm_min);
+            if (!already) {
+                s_lastFired[i].markFired(tm.tm_year, tm.tm_yday, tm.tm_hour, tm.tm_min);
+            }
+        }
+        if (already) continue;
+
         Serial.printf("[SCHED] disparando #%d → %u%%\n", (int)i, e.target_pct);
         motor::moveToPercent(e.target_pct);
     }

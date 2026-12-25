@@ -75,8 +75,12 @@ export const useRooms = create<State>()(
             reorder: (ids) =>
                 set((s) => ({
                     rooms: s.rooms
-                        .map((r) => ({ ...r, order: ids.indexOf(r.id) }))
-                        .sort((a, b) => a.order - b.order),
+                        .map((r, i) => {
+                            const idx = ids.indexOf(r.id);
+                            return { ...r, order: idx === -1 ? ids.length + i : idx };
+                        })
+                        .sort((a, b) => a.order - b.order)
+                        .map((r, i) => ({ ...r, order: i })),
                 })),
 
             findByName: (name) =>

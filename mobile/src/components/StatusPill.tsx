@@ -24,7 +24,7 @@ const map: Record<DeviceState, { label: string; color: string; bg: string; pulse
 
 export function StatusPill({ state, online }: { state?: DeviceState; online?: boolean }) {
     const k = (online === false ? 'unknown' : (state ?? 'unknown')) as DeviceState;
-    const cfg = map[k];
+    const cfg = map[k] ?? map.unknown;
 
     const scale = useSharedValue(1);
     useEffect(() => {

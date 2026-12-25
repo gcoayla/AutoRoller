@@ -1,9 +1,10 @@
 // Pantalla de control + configuración de un dispositivo concreto.
-// Pestañas: Control · Programación · Ajustes · Avanzado.
+// Pestañas: Control · Programador · Ajustes · Avanzado.
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import Slider from '@react-native-community/slider';
+import { Buffer } from 'buffer';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 
@@ -17,26 +18,71 @@ import { Section } from '@/components/Section';
 import { StatusPill } from '@/components/StatusPill';
 import { Switch } from '@/components/Switch';
 import { useDeviceStatus } from '@/hooks/useDeviceStatus';
-import { apiFor, hostOf } from '@/lib/device-client';
+import { apiFor, hostOf, UnauthorizedError } from '@/lib/device-client';
 import { colors } from '@/lib/colors';
-import type { DeviceConfig, Favorite, SavedDevice, Schedule } from '@/lib/types';
+import type { DeviceConfig, DeviceStatus, Favorite, SavedDevice, Schedule } from '@/lib/types';
 import { useDevices } from '@/store/devices';
 import { useRooms } from '@/store/rooms';
 import { useUi } from '@/store/ui';
 
 type Tab = 'control' | 'sched' | 'config' | 'adv';
 
+const FAV_NAME_MAX_BYTES = 15;
+
+function truncateUtf8(input: string, maxBytes: number): string {
+    let out = '';
+    let bytes = 0;
+    for (const ch of input) {
+        const len = Buffer.byteLength(ch, 'utf-8');
+        if (bytes + len > maxBytes) break;
+        out += ch;
+        bytes += len;
+    }
+    return out;
+}
+
+function safeClampInt(raw: string, min: number, max: number, fallback: number): number {
+    if (!raw.trim()) return min;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.max(min, Math.min(max, parsed));
+}
+
+function formatUptime(sec?: number): string {
+    if (sec === undefined || !Number.isFinite(sec)) return '—';
+    const s = Math.max(0, Math.floor(sec));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h ${m}m`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m ${s % 60}s`;
+}
+
 export default function DeviceDetail() {
     const { id } = useLocalSearchParams<{ id: string }>();
-    const device  = useDevices((s) => s.devices.find((d) => d.id === id));
-    // Selectores granulares (Zustand v5 ya no admite equalityFn).
-    const percent     = useDevices((s) => s.statuses[String(id)]?.percent ?? 0);
-    const stState     = useDevices((s) => s.statuses[String(id)]?.state);
-    const calibrated  = useDevices((s) => s.statuses[String(id)]?.calibrated);
-    const wifi_rssi   = useDevices((s) => s.statuses[String(id)]?.wifi_rssi);
-    const wifi_ip     = useDevices((s) => s.statuses[String(id)]?.wifi_ip);
-    const status     = { percent, state: stState, calibrated, wifi_rssi, wifi_ip };
-    const online     = useDevices((s) => s.onlineMap[String(id)]);
+    const devId = String(id);
+    const device  = useDevices((s) => s.devices.find((d) => d.id === devId));
+    // Selectores granulares (Zustand v5 no admite equalityFn).
+    const percent     = useDevices((s) => s.statuses[devId]?.percent ?? 0);
+    const stState     = useDevices((s) => s.statuses[devId]?.state);
+    const calibrated  = useDevices((s) => s.statuses[devId]?.calibrated);
+    const wifi_rssi   = useDevices((s) => s.statuses[devId]?.wifi_rssi);
+    const wifi_ip     = useDevices((s) => s.statuses[devId]?.wifi_ip);
+    const fw          = useDevices((s) => s.statuses[devId]?.fw);
+    const uptime_s    = useDevices((s) => s.statuses[devId]?.uptime_s);
+    const position    = useDevices((s) => s.statuses[devId]?.position);
+    const max         = useDevices((s) => s.statuses[devId]?.max);
+    const hw_board    = useDevices((s) => s.statuses[devId]?.hw_board);
+    const hw_driver   = useDevices((s) => s.statuses[devId]?.hw_driver);
+    const hw_led      = useDevices((s) => s.statuses[devId]?.hw_led);
+    const hw_buttons  = useDevices((s) => s.statuses[devId]?.hw_buttons);
+    const hw_endstops = useDevices((s) => s.statuses[devId]?.hw_endstops);
+    const status: DeviceStatus = {
+        percent, state: stState, calibrated, wifi_rssi, wifi_ip,
+        fw, uptime_s, position, max, hw_board, hw_driver, hw_led, hw_buttons, hw_endstops,
+    };
+    const online     = useDevices((s) => s.onlineMap[devId]);
     const remove     = useDevices((s) => s.remove);
     const fav        = useDevices((s) => s.toggleFavorite);
     const toast      = useUi((s) => s.push);
@@ -54,6 +100,25 @@ export default function DeviceDetail() {
 
     const tint = device.color || colors.primary;
 
+    const confirmRemove = () => {
+        Alert.alert(
+            `Eliminar "${device.hostname}"`,
+            'Se quitará de tu lista local y de tus presets. El nodo físico seguirá funcionando.',
+            [
+                { text: 'Cancelar', style: 'cancel' },
+                {
+                    text: 'Eliminar',
+                    style: 'destructive',
+                    onPress: () => {
+                        remove(device.id);
+                        router.back();
+                        toast('Dispositivo eliminado', 'info');
+                    },
+                },
+            ],
+        );
+    };
+
     return (
         <Screen>
             <Header
@@ -63,11 +128,7 @@ export default function DeviceDetail() {
                 online={online}
                 fav={device.favorite}
                 onFav={() => fav(device.id)}
-                onRemove={() => {
-                    remove(device.id);
-                    router.back();
-                    toast('Dispositivo eliminado', 'info');
-                }}
+                onRemove={confirmRemove}
             />
 
             {/* Tabs */}
@@ -81,10 +142,79 @@ export default function DeviceDetail() {
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 60 }}>
                 {tab === 'control' && <ControlTab device={device} percent={percent} tint={tint} />}
                 {tab === 'sched'   && <SchedTab   device={device} />}
-                {tab === 'config'  && <ConfigTab  device={device} />}
-                {tab === 'adv'     && <AdvancedTab device={device} />}
+                {tab === 'config'  && <ConfigTab  device={device} status={status} />}
+                {tab === 'adv'     && <AdvancedTab device={device} status={status} onRemove={confirmRemove} />}
             </ScrollView>
         </Screen>
+    );
+}
+
+// ---------------------------------------------------------------------------
+//  Bloque de error + desbloqueo de token (reutilizado en pestañas)
+// ---------------------------------------------------------------------------
+function LoadErrorCard({
+    device,
+    error,
+    unauthorized,
+    onRetry,
+}: {
+    device: SavedDevice;
+    error: string;
+    unauthorized: boolean;
+    onRetry: () => void;
+}) {
+    const updateDevice = useDevices((s) => s.update);
+    const toast = useUi((s) => s.push);
+    const [tokenInput, setTokenInput] = useState(device.apiToken ?? '');
+
+    const unlock = () => {
+        const clean = tokenInput.trim();
+        updateDevice(device.id, { apiToken: clean || undefined });
+        toast('Token local actualizado', 'info');
+        setTimeout(onRetry, 50);
+    };
+
+    return (
+        <Card className="mb-3">
+            <View className="flex-row items-center mb-2">
+                <Ionicons
+                    name={unauthorized ? 'lock-closed-outline' : 'alert-circle-outline'}
+                    size={18}
+                    color={unauthorized ? colors.warn : colors.danger}
+                />
+                <Text className="text-fg font-semibold text-base ml-2">
+                    {unauthorized ? 'Nodo protegido con token' : 'Error al cargar'}
+                </Text>
+            </View>
+            <Text className="text-muted text-sm mb-3">
+                {unauthorized
+                    ? 'Este nodo exige el header X-AutoRoller-Token. Introduce el token guardado en el dispositivo para desbloquearlo.'
+                    : error}
+            </Text>
+            {unauthorized ? (
+                <>
+                    <Field
+                        label="Token API local"
+                        value={tokenInput}
+                        onChangeText={setTokenInput}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        secureTextEntry
+                        placeholder="Introduce el token del nodo"
+                    />
+                    <View className="flex-row gap-2">
+                        <View className="flex-1">
+                            <Button label="Desbloquear" full onPress={unlock} />
+                        </View>
+                        <View className="flex-1">
+                            <Button label="Reintentar" variant="ghost" full onPress={onRetry} />
+                        </View>
+                    </View>
+                </>
+            ) : (
+                <Button label="Reintentar" variant="ghost" full onPress={onRetry} />
+            )}
+        </Card>
     );
 }
 
@@ -96,7 +226,7 @@ function Header({
 }: {
     hostname: string;
     host: string;
-    status?: any;
+    status?: DeviceStatus;
     online?: boolean;
     fav?: boolean;
     onFav: () => void;
@@ -151,10 +281,15 @@ function TabBtn({
 // ---------------------------------------------------------------------------
 function ControlTab({ device, percent, tint }: { device: SavedDevice; percent: number; tint: string }) {
     const [local, setLocal] = useState<number | null>(null);
+    const draggingRef = useRef(false);
     const toast = useUi((s) => s.push);
     const client = apiFor(device);
 
-    useEffect(() => { if (local !== null) setLocal(null); /* reset al cambiar % real */ }, [percent]);
+    // No pisar el valor del slider mientras el usuario está arrastrando.
+    useEffect(() => {
+        if (!draggingRef.current && local !== null) setLocal(null);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [percent]);
 
     const v = local ?? percent;
 
@@ -177,8 +312,15 @@ function ControlTab({ device, percent, tint }: { device: SavedDevice; percent: n
             <Card className="mb-3">
                 <PositionSlider
                     value={v}
-                    onChange={setLocal}
-                    onCommit={(x) => { send('set', x); setLocal(null); }}
+                    onChange={(x) => {
+                        draggingRef.current = true;
+                        setLocal(x);
+                    }}
+                    onCommit={async (x) => {
+                        draggingRef.current = false;
+                        await send('set', x);
+                        setLocal(null);
+                    }}
                     tint={tint}
                 />
             </Card>
@@ -215,8 +357,10 @@ function FavoritesPanel({
     const [editing, setEditing] = useState<Favorite | null>(null);
     const [limOpen,  setLimOpen]  = useState(0);
     const [limClose, setLimClose] = useState(100);
+    const [err, setErr]       = useState<string | null>(null);
 
     const reload = async () => {
+        setErr(null);
         try {
             const [favs, cfg] = await Promise.all([
                 client.favorites(),
@@ -228,7 +372,7 @@ function FavoritesPanel({
                 setLimClose(typeof cfg.limit_close === 'number' ? cfg.limit_close : 100);
             }
         } catch (e: any) {
-            toast(e.message, 'error');
+            setErr(e?.message || 'No se pudieron cargar las favoritas');
         }
     };
     useEffect(() => { reload(); }, [device.id, device.ip, device.apiToken]);
@@ -238,7 +382,11 @@ function FavoritesPanel({
 
     const apply = async (f: Favorite) => {
         try {
-            await client.set(clampToLimits(f.target_pct));
+            if (f.i >= 0 && f.i <= 3) {
+                await client.goFavorite(f.i);
+            } else {
+                await client.set(clampToLimits(f.target_pct));
+            }
             toast(`→ ${f.name || `${f.target_pct} %`}`, 'ok');
         } catch (e: any) {
             toast(e.message, 'error');
@@ -248,7 +396,7 @@ function FavoritesPanel({
     const startNew = () => {
         const empty = list?.find((x) => !x.enabled);
         if (!empty) {
-            toast('Ya tienes el máximo de favoritas (6)', 'info');
+            toast(`Ya tienes el máximo de favoritas (${list?.length ?? 4})`, 'info');
             return;
         }
         setEditing({ ...empty, enabled: true, name: '', target_pct: clampToLimits(currentPct) });
@@ -256,12 +404,13 @@ function FavoritesPanel({
 
     const saveEditing = async () => {
         if (!editing) return;
-        if (!editing.name.trim()) {
+        const cleanName = truncateUtf8(editing.name.trim(), FAV_NAME_MAX_BYTES);
+        if (!cleanName) {
             toast('Pon un nombre a la favorita', 'error');
             return;
         }
         try {
-            await client.setFavorite(editing);
+            await client.setFavorite({ ...editing, name: cleanName });
             toast('Favorita guardada', 'ok');
             setEditing(null);
             reload();
@@ -280,18 +429,19 @@ function FavoritesPanel({
     };
 
     if (editing) {
+        const byteCount = Buffer.byteLength(editing.name, 'utf-8');
         return (
             <Card>
                 <Section
                     title={list?.[editing.i]?.enabled ? 'Editar favorita' : 'Nueva favorita'}
-                    subtitle={`Slot #${editing.i + 1} de ${list?.length ?? 6}`}
+                    subtitle={`Slot #${editing.i + 1} de ${list?.length ?? 4}`}
                 />
                 <Field
                     label="Nombre"
                     value={editing.name}
-                    onChangeText={(t) => setEditing({ ...editing, name: t.slice(0, 15) })}
+                    onChangeText={(t) => setEditing({ ...editing, name: truncateUtf8(t, FAV_NAME_MAX_BYTES) })}
                     placeholder="Día, Lectura, Cine…"
-                    maxLength={15}
+                    hint={`${byteCount}/${FAV_NAME_MAX_BYTES} bytes UTF-8`}
                     autoFocus
                 />
                 <View className="flex-row justify-between mb-1">
@@ -350,7 +500,14 @@ function FavoritesPanel({
                 </Pressable>
             </View>
 
-            {enabled.length === 0 ? (
+            {err ? (
+                <View className="flex-row items-center justify-between">
+                    <Text className="text-danger text-xs flex-1 mr-2">{err}</Text>
+                    <Pressable onPress={reload}>
+                        <Text className="text-primary text-xs font-semibold">Reintentar</Text>
+                    </Pressable>
+                </View>
+            ) : enabled.length === 0 ? (
                 <Text className="text-muted text-sm">
                     Aún no tienes favoritas. Posiciona la cortina como quieras y pulsa "Capturar actual"
                     para guardarla con un nombre.
@@ -415,24 +572,39 @@ function SchedTab({ device }: { device: SavedDevice }) {
     const [list, setList] = useState<Schedule[] | null>(null);
     const [time, setTime] = useState<string>('');
     const [busy, setBusy] = useState(false);
+    const [loadErr, setLoadErr] = useState<string | null>(null);
+    const [unauth, setUnauth] = useState(false);
     const [editing, setEditing] = useState<Schedule | null>(null);
     const toast = useUi((s) => s.push);
     const client = apiFor(device);
 
     const reload = async () => {
         setBusy(true);
+        setLoadErr(null);
+        setUnauth(false);
         try {
             const r = await client.schedules();
             setList(r.schedules);
             setTime(r.time);
         } catch (e: any) {
-            toast(e.message, 'error');
+            setUnauth(e instanceof UnauthorizedError);
+            setLoadErr(e?.message || 'Error cargando programaciones');
         } finally {
             setBusy(false);
         }
     };
 
     useEffect(() => { reload(); }, [device.id, device.ip, device.apiToken]);
+
+    const syncClockFromPhone = async () => {
+        try {
+            await client.setTime(Math.floor(Date.now() / 1000));
+            toast('Hora sincronizada desde el móvil', 'ok');
+            reload();
+        } catch (e: any) {
+            toast(e.message, 'error');
+        }
+    };
 
     const saveOne = async (s: Schedule) => {
         try {
@@ -458,6 +630,10 @@ function SchedTab({ device }: { device: SavedDevice }) {
         return <Card className="items-center py-6"><ActivityIndicator color={colors.primary} /></Card>;
     }
 
+    if (loadErr && !list) {
+        return <LoadErrorCard device={device} error={loadErr} unauthorized={unauth} onRetry={reload} />;
+    }
+
     if (editing) {
         return (
             <ScheduleEditor
@@ -471,10 +647,13 @@ function SchedTab({ device }: { device: SavedDevice }) {
     return (
         <View>
             <Card className="mb-3 flex-row items-center justify-between">
-                <View>
+                <View className="flex-1 pr-2">
                     <Text className="text-muted text-xs uppercase tracking-widest">Hora del nodo</Text>
                     <Text className="text-fg font-mono">{time || '— sin sincronizar —'}</Text>
                 </View>
+                <Pressable onPress={syncClockFromPhone} className="px-2.5 py-1.5 rounded-lg mr-1" style={{ backgroundColor: 'rgba(78,161,255,0.12)' }}>
+                    <Text className="text-primary text-xs font-semibold">Sincronizar</Text>
+                </Pressable>
                 <Pressable onPress={reload} className="p-2" android_ripple={{ color: 'rgba(255,255,255,0.08)', borderless: true }}>
                     <Ionicons name="refresh" size={18} color={colors.muted} />
                 </Pressable>
@@ -547,7 +726,7 @@ function ScheduleEditor({
     value, onCancel, onSave,
 }: { value: Schedule; onCancel: () => void; onSave: (v: Schedule) => void }) {
     const [s, set] = useState<Schedule>(value);
-    const update = (patch: Partial<Schedule>) => set({ ...s, ...patch });
+    const update = (patch: Partial<Schedule>) => set((prev) => ({ ...prev, ...patch }));
     const toggleDay = (i: number) =>
         update({ days_mask: s.days_mask ^ (1 << i) });
 
@@ -558,10 +737,20 @@ function ScheduleEditor({
 
             <View className="flex-row mt-2">
                 <View className="flex-1 mr-2">
-                    <Field label="Hora (0-23)" keyboardType="number-pad" value={String(s.hour)} onChangeText={(t) => update({ hour: clamp(Number(t || 0), 0, 23) })} />
+                    <Field
+                        label="Hora (0-23)"
+                        keyboardType="number-pad"
+                        value={String(s.hour)}
+                        onChangeText={(t) => update({ hour: safeClampInt(t, 0, 23, s.hour) })}
+                    />
                 </View>
                 <View className="flex-1">
-                    <Field label="Minuto (0-59)" keyboardType="number-pad" value={String(s.minute)} onChangeText={(t) => update({ minute: clamp(Number(t || 0), 0, 59) })} />
+                    <Field
+                        label="Minuto (0-59)"
+                        keyboardType="number-pad"
+                        value={String(s.minute)}
+                        onChangeText={(t) => update({ minute: safeClampInt(t, 0, 59, s.minute) })}
+                    />
                 </View>
             </View>
 
@@ -569,7 +758,7 @@ function ScheduleEditor({
                 label="Posición objetivo (0-100 %)"
                 keyboardType="number-pad"
                 value={String(s.target_pct)}
-                onChangeText={(t) => update({ target_pct: clamp(Number(t || 0), 0, 100) })}
+                onChangeText={(t) => update({ target_pct: safeClampInt(t, 0, 100, s.target_pct) })}
                 hint="0 = totalmente arriba, 100 = totalmente abajo"
             />
 
@@ -611,49 +800,167 @@ function ScheduleEditor({
     );
 }
 
-function clamp(n: number, min: number, max: number) {
-    return Math.max(min, Math.min(max, n | 0));
-}
+// ---------------------------------------------------------------------------
+//  Ajustes (Diagnóstico / WiFi / MQTT / Motor / Límites / NTP / Seguridad)
+// ---------------------------------------------------------------------------
+const MECHANISMS = [
+    { v: 0, label: 'Chain puller (no invasivo)' },
+    { v: 1, label: 'In-tube (tubular)' },
+];
 
-// ---------------------------------------------------------------------------
-//  Ajustes (WiFi / MQTT / Motor / NTP)
-// ---------------------------------------------------------------------------
-function ConfigTab({ device }: { device: SavedDevice }) {
+function ConfigTab({ device, status }: { device: SavedDevice; status: DeviceStatus }) {
     const [cfg, setCfg] = useState<DeviceConfig | null>(null);
     const [busy, setBusy] = useState(false);
+    const [loadErr, setLoadErr] = useState<string | null>(null);
+    const [unauth, setUnauth] = useState(false);
+
+    // Drafts separados para no sobrescribir secretos con vacío.
+    const [wifiSsidDraft, setWifiSsidDraft] = useState('');
+    const [wifiPassDraft, setWifiPassDraft] = useState('');
+    const [mqttPassDraft, setMqttPassDraft] = useState('');
+    const [mqttPortDraft, setMqttPortDraft] = useState('1883');
+    const [maxSpeedDraft, setMaxSpeedDraft] = useState('2400');
+    const [accelDraft, setAccelDraft] = useState('3000');
+    const [ledBrightDraft, setLedBrightDraft] = useState('64');
+    const [nodeTokenDraft, setNodeTokenDraft] = useState('');
+    const [localTokenDraft, setLocalTokenDraft] = useState(device.apiToken ?? '');
+    const [rebootNeeded, setRebootNeeded] = useState(false);
+
     const toast = useUi((s) => s.push);
     const client = apiFor(device);
     const updateDevice = useDevices((s) => s.update);
-    const updateDeviceLocal = updateDevice;
+
+    const syncNumericDrafts = (loaded: DeviceConfig) => {
+        setMqttPortDraft(String(loaded.mqtt_port ?? 1883));
+        setMaxSpeedDraft(String(loaded.max_speed_hz ?? 2400));
+        setAccelDraft(String(loaded.accel_hz_per_s ?? 3000));
+        setLedBrightDraft(String(loaded.led_brightness ?? 64));
+    };
 
     const reload = async () => {
+        setLoadErr(null);
+        setUnauth(false);
         try {
-            setCfg(await client.config());
+            const loaded = await client.config();
+            setCfg(loaded);
+            syncNumericDrafts(loaded);
+            setLocalTokenDraft(device.apiToken ?? '');
         } catch (e: any) {
-            toast(e.message, 'error');
+            setUnauth(e instanceof UnauthorizedError);
+            setLoadErr(e?.message || 'Error cargando configuración');
         }
     };
     useEffect(() => { reload(); }, [device.id, device.ip, device.apiToken]);
 
-    const save = async (patch: DeviceConfig) => {
+    const save = async (patch: DeviceConfig, opts?: { newLocalToken?: string | undefined; clearDrafts?: () => void }) => {
         if (!cfg) return;
-        const next = { ...cfg, ...patch };
-        setCfg(next);
+        const prev = cfg;
+        setCfg({ ...cfg, ...patch });
         setBusy(true);
         try {
-            await client.setConfig(patch);
-            // Si se cambió el token, lo guardamos en el SavedDevice para
-            // que las siguientes peticiones lo usen.
-            if (patch.api_token !== undefined) {
-                updateDevice(device.id, { apiToken: patch.api_token });
+            const resp = await client.setConfig(patch);
+            const tokenChanged = !!(opts && 'newLocalToken' in opts);
+            if (tokenChanged) {
+                updateDevice(device.id, { apiToken: opts!.newLocalToken });
+                setLocalTokenDraft(opts!.newLocalToken ?? '');
             }
-            toast('Guardado', 'ok');
+            opts?.clearDrafts?.();
+            if (resp && typeof resp === 'object' && resp.reboot_required) {
+                setRebootNeeded(true);
+                toast('Guardado — requiere reinicio', 'info');
+            } else {
+                toast('Guardado', 'ok');
+            }
+            // Refresca flags *_set desde el dispositivo (si el token cambió, useEffect recargará con el nuevo token)
+            if (!tokenChanged) {
+                client.config().then((fresh) => {
+                    setCfg(fresh);
+                    syncNumericDrafts(fresh);
+                }).catch(() => {});
+            }
         } catch (e: any) {
+            setCfg(prev);
             toast(e.message, 'error');
         } finally {
             setBusy(false);
         }
     };
+
+    const applyWifi = () => {
+        if (!cfg) return;
+        const patch: DeviceConfig = {};
+        if (wifiSsidDraft.trim()) patch.wifi_ssid = wifiSsidDraft.trim();
+        if (wifiPassDraft.length > 0) patch.wifi_password = wifiPassDraft;
+        if (Object.keys(patch).length === 0) {
+            toast('Escribe un nuevo SSID o contraseña', 'info');
+            return;
+        }
+        save(patch, {
+            clearDrafts: () => {
+                setWifiSsidDraft('');
+                setWifiPassDraft('');
+            },
+        });
+    };
+
+    const applyMqtt = () => {
+        if (!cfg) return;
+        const port = safeClampInt(mqttPortDraft, 1, 65535, cfg.mqtt_port ?? 1883);
+        setMqttPortDraft(String(port));
+        const patch: DeviceConfig = {
+            mqtt_host: cfg.mqtt_host,
+            mqtt_port: port,
+            mqtt_user: cfg.mqtt_user,
+            mqtt_base_topic: cfg.mqtt_base_topic,
+            mqtt_tls: !!cfg.mqtt_tls,
+        };
+        if (mqttPassDraft.length > 0) patch.mqtt_password = mqttPassDraft;
+        save(patch, { clearDrafts: () => setMqttPassDraft('') });
+    };
+
+    const confirmClearApiToken = () => {
+        Alert.alert(
+            'Quitar token API del nodo',
+            'Cualquier dispositivo en tu red local podrá controlar el motor y cambiar ajustes sin autenticación. ¿Seguro?',
+            [
+                { text: 'Cancelar', style: 'cancel' },
+                {
+                    text: 'Quitar token',
+                    style: 'destructive',
+                    onPress: () => save(
+                        { clear_api_token: true },
+                        { newLocalToken: undefined, clearDrafts: () => setNodeTokenDraft('') },
+                    ),
+                },
+            ],
+        );
+    };
+
+    const confirmReboot = () => {
+        Alert.alert(
+            'Reiniciar nodo',
+            'El nodo tardará unos segundos en volver a conectarse a tu red.',
+            [
+                { text: 'Cancelar', style: 'cancel' },
+                {
+                    text: 'Reiniciar',
+                    onPress: async () => {
+                        try {
+                            await client.reboot();
+                            setRebootNeeded(false);
+                            toast('Reiniciando...', 'info');
+                        } catch (e: any) {
+                            toast(e.message, 'error');
+                        }
+                    },
+                },
+            ],
+        );
+    };
+
+    if (loadErr && !cfg) {
+        return <LoadErrorCard device={device} error={loadErr} unauthorized={unauth} onRetry={reload} />;
+    }
 
     if (!cfg) {
         return <Card className="items-center py-6"><ActivityIndicator color={colors.primary} /></Card>;
@@ -661,62 +968,142 @@ function ConfigTab({ device }: { device: SavedDevice }) {
 
     return (
         <View>
+            {rebootNeeded ? (
+                <Card className="mb-3" style={{ borderColor: colors.warn }}>
+                    <View className="flex-row items-center justify-between">
+                        <Text className="text-warn text-xs font-semibold flex-1 mr-2">
+                            Hay cambios pendientes de reinicio.
+                        </Text>
+                        <Button label="Reiniciar" compact variant="warn" onPress={confirmReboot} />
+                    </View>
+                </Card>
+            ) : null}
+
+            {/* Diagnóstico hardware */}
             <Card className="mb-3">
-                <Section title="WiFi" />
+                <Section title="Diagnóstico de hardware" />
+                <DiagRow label="Firmware" value={status.fw || '—'} />
+                <DiagRow label="Placa" value={status.hw_board || cfg.hw_board || '—'} />
+                <DiagRow label="Driver motor" value={status.hw_driver || cfg.hw_driver || '—'} />
+                <DiagRow label="LED" value={String(status.hw_led ?? cfg.hw_led ?? '—')} />
+                <DiagRow label="Botones" value={String(status.hw_buttons ?? cfg.hw_buttons ?? '—')} />
+                <DiagRow label="Endstops" value={String(status.hw_endstops ?? cfg.hw_endstops ?? '—')} />
+                <DiagRow label="Uptime" value={formatUptime(status.uptime_s)} />
+                <DiagRow label="Posición / máx" value={status.position != null && status.max != null ? `${status.position} / ${status.max}` : '—'} />
+                <DiagRow label="Calibrado" value={status.calibrated ? 'Sí' : 'No'} />
+                <DiagRow label="Señal WiFi" value={status.wifi_rssi != null ? `${status.wifi_rssi} dBm` : '—'} />
+            </Card>
+
+            <Card className="mb-3">
+                <Section title="WiFi" subtitle={cfg.wifi_password_set ? 'Clave configurada' : 'Sin clave'} />
                 <Field label="SSID actual" editable={false} value={cfg.wifi_ssid || '—'} />
                 <Field
                     label="Cambiar SSID"
                     placeholder="Dejar vacío para no cambiar"
-                    onChangeText={(t) => setCfg({ ...cfg, wifi_ssid: t })}
+                    value={wifiSsidDraft}
+                    onChangeText={setWifiSsidDraft}
                     autoCapitalize="none"
                 />
                 <Field
-                    label="Contraseña"
-                    placeholder="••••••••"
-                    onChangeText={(t) => setCfg({ ...cfg, wifi_password: t })}
+                    label="Nueva contraseña WiFi"
+                    placeholder={cfg.wifi_password_set ? 'Vacía = conservar actual' : '••••••••'}
+                    value={wifiPassDraft}
+                    onChangeText={setWifiPassDraft}
                     secureTextEntry
                 />
-                <Button
-                    label="Aplicar WiFi"
-                    full
-                    disabled={busy}
-                    onPress={() =>
-                        save({ wifi_ssid: cfg.wifi_ssid, wifi_password: cfg.wifi_password })
-                    }
+                <Button label="Aplicar WiFi" full disabled={busy} onPress={applyWifi} />
+            </Card>
+
+            <Card className="mb-3">
+                <Section title="MQTT" subtitle={cfg.mqtt_password_set ? 'Clave configurada' : undefined} />
+                <Switch label="Habilitar" value={!!cfg.mqtt_enabled} onValueChange={(v) => save({ mqtt_enabled: v })} />
+                <Switch label="Usar TLS" value={!!cfg.mqtt_tls} onValueChange={(v) => save({ mqtt_tls: v })} hint="Recomendado con puerto 8883" />
+                <Field label="Host" value={cfg.mqtt_host || ''} onChangeText={(t) => setCfg({ ...cfg, mqtt_host: t })} autoCapitalize="none" placeholder="192.168.1.10" />
+                <Field label="Puerto" value={mqttPortDraft} keyboardType="number-pad" onChangeText={(t) => setMqttPortDraft(t.replace(/[^0-9]/g, ''))} />
+                <Field label="Topic base" value={cfg.mqtt_base_topic || ''} onChangeText={(t) => setCfg({ ...cfg, mqtt_base_topic: t })} autoCapitalize="none" />
+                <Field label="Usuario" value={cfg.mqtt_user || ''} onChangeText={(t) => setCfg({ ...cfg, mqtt_user: t })} autoCapitalize="none" />
+                <Field
+                    label="Nueva contraseña MQTT"
+                    placeholder={cfg.mqtt_password_set ? 'Vacía = conservar actual' : '—'}
+                    value={mqttPassDraft}
+                    onChangeText={setMqttPassDraft}
+                    secureTextEntry
                 />
+                <Button label="Aplicar MQTT" full disabled={busy} onPress={applyMqtt} />
             </Card>
 
             <Card className="mb-3">
-                <Section title="MQTT" />
-                <Switch label="Habilitar"        value={!!cfg.mqtt_enabled}    onValueChange={(v) => save({ mqtt_enabled: v })} />
-                <Field  label="Host"             value={cfg.mqtt_host || ''}    onChangeText={(t) => setCfg({ ...cfg, mqtt_host: t })} autoCapitalize="none" placeholder="192.168.1.10" />
-                <Field  label="Puerto"           value={String(cfg.mqtt_port ?? 1883)} keyboardType="number-pad" onChangeText={(t) => setCfg({ ...cfg, mqtt_port: Number(t || 1883) })} />
-                <Field  label="Topic base"       value={cfg.mqtt_base_topic || ''} onChangeText={(t) => setCfg({ ...cfg, mqtt_base_topic: t })} autoCapitalize="none" />
-                <Field  label="Usuario"          value={cfg.mqtt_user || ''} onChangeText={(t) => setCfg({ ...cfg, mqtt_user: t })} autoCapitalize="none" />
-                <Field  label="Contraseña"       placeholder="—" onChangeText={(t) => setCfg({ ...cfg, mqtt_password: t })} secureTextEntry />
-                <Button label="Aplicar MQTT" full disabled={busy} onPress={() => save({
-                    mqtt_host: cfg.mqtt_host, mqtt_port: cfg.mqtt_port,
-                    mqtt_user: cfg.mqtt_user, mqtt_password: cfg.mqtt_password,
-                    mqtt_base_topic: cfg.mqtt_base_topic,
-                })} />
-            </Card>
-
-            <Card className="mb-3">
-                <Section title="Motor" />
+                <Section title="Motor y hardware" />
                 <Switch label="Invertir dirección" value={!!cfg.invert_direction} onValueChange={(v) => save({ invert_direction: v })} />
                 <Switch label="Usar finales de carrera" value={!!cfg.use_endstops} onValueChange={(v) => save({ use_endstops: v })} />
-                <Field label="Velocidad máx (Hz)" value={String(cfg.max_speed_hz ?? 3200)} keyboardType="number-pad" onChangeText={(t) => setCfg({ ...cfg, max_speed_hz: Number(t || 3200) })} />
-                <Field label="Aceleración (Hz/s)" value={String(cfg.accel_hz_per_s ?? 4000)} keyboardType="number-pad" onChangeText={(t) => setCfg({ ...cfg, accel_hz_per_s: Number(t || 4000) })} />
-                <Button label="Aplicar motor" full disabled={busy} onPress={() => save({
-                    max_speed_hz: cfg.max_speed_hz, accel_hz_per_s: cfg.accel_hz_per_s,
-                })} />
+                <Switch
+                    label="Hold torque (mantener par)"
+                    value={!!cfg.hold_torque}
+                    onValueChange={(v) => save({ hold_torque: v })}
+                    hint="Mantiene bobinas energizadas en reposo (más consumo/calor)."
+                />
+                <Text className="text-muted text-xs uppercase tracking-widest mt-2 mb-1.5">Tipo de mecanismo</Text>
+                <View className="flex-row gap-2 mb-3">
+                    {MECHANISMS.map((m) => {
+                        const sel = (cfg.mechanism_type ?? 0) === m.v;
+                        return (
+                            <Pressable
+                                key={m.v}
+                                onPress={() => save({ mechanism_type: m.v })}
+                                className="flex-1 px-3 py-2 rounded-xl items-center"
+                                style={{
+                                    backgroundColor: sel ? 'rgba(78,161,255,0.18)' : 'rgba(255,255,255,0.04)',
+                                    borderWidth: 1,
+                                    borderColor: sel ? colors.primary : colors.border,
+                                }}
+                            >
+                                <Text className="text-xs font-semibold text-center" style={{ color: sel ? colors.primary : colors.muted }}>
+                                    {m.label}
+                                </Text>
+                            </Pressable>
+                        );
+                    })}
+                </View>
+                <Field
+                    label="Velocidad máx (Hz)"
+                    value={maxSpeedDraft}
+                    keyboardType="number-pad"
+                    onChangeText={(t) => setMaxSpeedDraft(t.replace(/[^0-9]/g, ''))}
+                />
+                <Field
+                    label="Aceleración (Hz/s)"
+                    value={accelDraft}
+                    keyboardType="number-pad"
+                    onChangeText={(t) => setAccelDraft(t.replace(/[^0-9]/g, ''))}
+                />
+                <Field
+                    label="Brillo LED (0–255)"
+                    value={ledBrightDraft}
+                    keyboardType="number-pad"
+                    onChangeText={(t) => setLedBrightDraft(t.replace(/[^0-9]/g, ''))}
+                />
+                <Button
+                    label="Aplicar motor"
+                    full
+                    disabled={busy}
+                    onPress={() => {
+                        const spd = safeClampInt(maxSpeedDraft, 100, 50000, cfg.max_speed_hz ?? 2400);
+                        const acc = safeClampInt(accelDraft, 100, 100000, cfg.accel_hz_per_s ?? 3000);
+                        const br  = safeClampInt(ledBrightDraft, 0, 255, cfg.led_brightness ?? 64);
+                        setMaxSpeedDraft(String(spd));
+                        setAccelDraft(String(acc));
+                        setLedBrightDraft(String(br));
+                        save({
+                            max_speed_hz: spd,
+                            accel_hz_per_s: acc,
+                            led_brightness: br,
+                        });
+                    }}
+                />
             </Card>
 
             <Card className="mb-3">
-                <Section
-                    title="Límites de recorrido"
-                    subtitle="Protege la cortina"
-                />
+                <Section title="Límites de recorrido" subtitle="Protege la cortina" />
                 <Text className="text-muted text-sm mb-3">
                     Define hasta dónde puede subir y bajar la cortina sin riesgo
                     de forzar el riel o la tela.
@@ -731,10 +1118,11 @@ function ConfigTab({ device }: { device: SavedDevice }) {
                         label="Aplicar límites"
                         full
                         disabled={busy}
-                        onPress={() => save({
-                            limit_open: cfg.limit_open ?? 0,
-                            limit_close: cfg.limit_close ?? 100,
-                        })}
+                        onPress={() => {
+                            const lo = Math.max(0, Math.min(99, Math.round(cfg.limit_open ?? 0)));
+                            const lc = Math.max(lo + 1, Math.min(100, Math.round(cfg.limit_close ?? 100)));
+                            save({ limit_open: lo, limit_close: lc });
+                        }}
                     />
                 </View>
             </Card>
@@ -743,7 +1131,7 @@ function ConfigTab({ device }: { device: SavedDevice }) {
                 <Section title="Habitación" subtitle="Organización en el Home" />
                 <RoomPicker
                     selected={device.roomId}
-                    onPick={(rid) => updateDeviceLocal(device.id, { roomId: rid })}
+                    onPick={(rid) => updateDevice(device.id, { roomId: rid })}
                 />
             </Card>
 
@@ -757,18 +1145,81 @@ function ConfigTab({ device }: { device: SavedDevice }) {
                 })} />
             </Card>
 
-            <Card>
-                <Section title="Seguridad" />
+            <Card className="mb-3">
+                <Section title="Token local de la app" subtitle="Guardado en SecureStore" />
                 <Field
-                    label="Token API"
-                    value={cfg.api_token || ''}
-                    onChangeText={(t) => setCfg({ ...cfg, api_token: t })}
+                    label="Token usado por esta app"
+                    value={localTokenDraft}
+                    onChangeText={setLocalTokenDraft}
                     autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
                     placeholder="Vacío = sin auth"
-                    hint="Si se fija, todas las acciones (mover, calibrar, OTA) requieren este token. Las lecturas siguen libres."
+                    hint="Sólo actualiza la credencial guardada en este teléfono (no modifica el nodo)."
                 />
-                <Button label="Aplicar token" full disabled={busy} onPress={() => save({ api_token: cfg.api_token })} />
+                <Button
+                    label="Guardar token local"
+                    variant="ghost"
+                    full
+                    onPress={() => {
+                        updateDevice(device.id, { apiToken: localTokenDraft.trim() || undefined });
+                        toast('Token local actualizado', 'ok');
+                    }}
+                />
             </Card>
+
+            <Card>
+                <Section
+                    title="Seguridad del nodo"
+                    subtitle={cfg.api_token_set ? 'Token activo' : 'Sin token'}
+                />
+                <Field
+                    label="Cambiar Token API del nodo"
+                    value={nodeTokenDraft}
+                    onChangeText={setNodeTokenDraft}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    secureTextEntry
+                    placeholder={cfg.api_token_set ? 'Nuevo token (nunca se lee en claro)' : 'Define un token'}
+                    hint="Al activarlo, /api/config, /api/ota y los comandos de control exigen X-AutoRoller-Token."
+                />
+                <View className="flex-row gap-2">
+                    <View className="flex-1">
+                        <Button
+                            label="Establecer token"
+                            full
+                            disabled={busy || !nodeTokenDraft.trim()}
+                            onPress={() => {
+                                const nextTok = nodeTokenDraft.trim();
+                                save(
+                                    { api_token: nextTok },
+                                    { newLocalToken: nextTok, clearDrafts: () => setNodeTokenDraft('') },
+                                );
+                            }}
+                        />
+                    </View>
+                    {cfg.api_token_set ? (
+                        <View className="flex-1">
+                            <Button
+                                label="Quitar token"
+                                variant="danger"
+                                full
+                                disabled={busy}
+                                onPress={confirmClearApiToken}
+                            />
+                        </View>
+                    ) : null}
+                </View>
+            </Card>
+        </View>
+    );
+}
+
+function DiagRow({ label, value }: { label: string; value: string }) {
+    return (
+        <View className="flex-row items-center justify-between py-1.5 border-b border-border/40">
+            <Text className="text-muted text-xs">{label}</Text>
+            <Text className="text-fg text-xs font-mono">{value}</Text>
         </View>
     );
 }
@@ -826,12 +1277,16 @@ function LimitsEditor({
 }
 
 // ---------------------------------------------------------------------------
-//  Selector de habitación
+//  Selector de habitación (Zustand v5 safe)
 // ---------------------------------------------------------------------------
 function RoomPicker({
     selected, onPick,
 }: { selected?: string; onPick: (id: string | undefined) => void }) {
-    const rooms = useRooms((s) => s.rooms.slice().sort((a, b) => a.order - b.order));
+    const rawRooms = useRooms((s) => s.rooms);
+    const rooms = useMemo(
+        () => rawRooms.slice().sort((a, b) => a.order - b.order),
+        [rawRooms],
+    );
     return (
         <View>
             <View className="flex-row flex-wrap gap-2">
@@ -900,7 +1355,7 @@ function RoomPicker({
 }
 
 // ---------------------------------------------------------------------------
-//  Avanzado (calibración, BLE policy, factory reset)
+//  Avanzado (calibración manual/auto, BLE policy/passkey, mantenimiento)
 // ---------------------------------------------------------------------------
 const BLE_POLICIES = [
     { v: 0, label: 'Siempre',        hint: 'BLE encendido siempre (recomendado)' },
@@ -909,46 +1364,131 @@ const BLE_POLICIES = [
     { v: 3, label: 'Apagado',        hint: 'BLE deshabilitado' },
 ];
 
-function AdvancedTab({ device }: { device: SavedDevice }) {
+function AdvancedTab({
+    device,
+    status,
+    onRemove,
+}: {
+    device: SavedDevice;
+    status: DeviceStatus;
+    onRemove: () => void;
+}) {
     const [cfg, setCfg] = useState<DeviceConfig | null>(null);
+    const [loadErr, setLoadErr] = useState<string | null>(null);
+    const [unauth, setUnauth] = useState(false);
+    const [passkeyDraft, setPasskeyDraft] = useState('');
+    const [busy, setBusy] = useState(false);
     const toast = useUi((s) => s.push);
-    const remove = useDevices((s) => s.remove);
     const client = apiFor(device);
 
-    useEffect(() => {
-        (async () => setCfg(await client.config().catch(() => null)))();
-    }, [device.id, device.ip, device.apiToken]);
+    const reload = async () => {
+        setLoadErr(null);
+        setUnauth(false);
+        try {
+            setCfg(await client.config());
+        } catch (e: any) {
+            setUnauth(e instanceof UnauthorizedError);
+            setLoadErr(e?.message || 'Error cargando configuración avanzada');
+        }
+    };
+
+    useEffect(() => { reload(); }, [device.id, device.ip, device.apiToken]);
 
     const save = async (patch: DeviceConfig) => {
         if (!cfg) return;
-        const next = { ...cfg, ...patch };
-        setCfg(next);
+        const prev = cfg;
+        setCfg({ ...cfg, ...patch });
+        setBusy(true);
         try {
-            await client.setConfig(patch);
-            toast('Guardado', 'ok');
+            const resp = await client.setConfig(patch);
+            toast(resp?.reboot_required ? 'Guardado — reinicia para aplicar' : 'Guardado', resp?.reboot_required ? 'info' : 'ok');
+            client.config().then(setCfg).catch(() => {});
         } catch (e: any) {
+            setCfg(prev);
             toast(e.message, 'error');
+        } finally {
+            setBusy(false);
         }
+    };
+
+    const savePasskey = async () => {
+        const raw = passkeyDraft.trim();
+        if (!raw) {
+            toast('Introduce 0 (sin PIN) o 6 dígitos (100000–999999)', 'error');
+            return;
+        }
+        const pk = Number(raw);
+        if (!Number.isInteger(pk) || !(pk === 0 || (pk >= 100000 && pk <= 999999))) {
+            toast('Passkey inválido: usa 0 o 100000–999999', 'error');
+            return;
+        }
+        await save({ ble_passkey: pk });
+        setPasskeyDraft('');
+    };
+
+    const confirmAction = (title: string, message: string, confirmLabel: string, destructive: boolean, fn: () => Promise<void>) => {
+        Alert.alert(title, message, [
+            { text: 'Cancelar', style: 'cancel' },
+            {
+                text: confirmLabel,
+                style: destructive ? 'destructive' : 'default',
+                onPress: () => { fn().catch(() => {}); },
+            },
+        ]);
     };
 
     return (
         <View>
+            {loadErr && !cfg ? (
+                <LoadErrorCard device={device} error={loadErr} unauthorized={unauth} onRetry={reload} />
+            ) : null}
+
             <Card className="mb-3">
-                <Section title="Calibración" />
+                <Section title="Calibración automática" />
                 <Text className="text-muted text-sm mb-3">
                     Lanza una rutina de calibración entre topes para que el nodo
-                    aprenda el recorrido total.
+                    aprenda el recorrido total ({status.calibrated ? 'actualmente calibrado' : 'sin calibrar'}).
                 </Text>
                 <Button
                     label="Calibrar ahora"
                     full
-                    onPress={async () => { try { await client.calibrate(); toast('Calibrando...', 'ok'); } catch (e: any) { toast(e.message, 'error'); } }}
+                    onPress={async () => {
+                        try { await client.calibrate(); toast('Calibrando...', 'ok'); } catch (e: any) { toast(e.message, 'error'); }
+                    }}
                     icon={<Ionicons name="resize" size={14} color="#061226" />}
                 />
             </Card>
 
             <Card className="mb-3">
-                <Section title="Bluetooth" />
+                <Section title="Calibración manual" subtitle="Sin finales de carrera" />
+                <Text className="text-muted text-sm mb-3">
+                    Mueve la cortina manualmente hasta el tope superior y pulsa "Marcar arriba 0%".
+                    Luego bájala hasta el límite inferior y pulsa "Marcar abajo 100% / calibrar".
+                </Text>
+                <View className="gap-2">
+                    <Button
+                        label="Marcar arriba 0%"
+                        variant="ghost"
+                        full
+                        onPress={async () => {
+                            try { await client.setHere(0); toast('Posición 0% guardada', 'ok'); } catch (e: any) { toast(e.message, 'error'); }
+                        }}
+                        icon={<Ionicons name="arrow-up-circle-outline" size={16} color={colors.fg} />}
+                    />
+                    <Button
+                        label="Marcar abajo 100% / calibrar"
+                        variant="warn"
+                        full
+                        onPress={async () => {
+                            try { await client.setMaxHere(); toast('Recorrido máximo calibrado', 'ok'); } catch (e: any) { toast(e.message, 'error'); }
+                        }}
+                        icon={<Ionicons name="arrow-down-circle-outline" size={16} color={colors.warn} />}
+                    />
+                </View>
+            </Card>
+
+            <Card className="mb-3">
+                <Section title="Bluetooth" subtitle={cfg?.ble_passkey_set ? 'PIN configurado' : 'Sin PIN'} />
                 <Text className="text-muted text-xs uppercase tracking-widest mb-2">Política</Text>
                 {BLE_POLICIES.map((p) => (
                     <Pressable
@@ -977,10 +1517,18 @@ function AdvancedTab({ device }: { device: SavedDevice }) {
                 <Field
                     label="Passkey BLE (0 = sin PIN)"
                     keyboardType="number-pad"
-                    value={String(cfg?.ble_passkey ?? 0)}
-                    onChangeText={(t) => setCfg(cfg ? { ...cfg, ble_passkey: Number(t || 0) } : cfg)}
-                    onBlur={() => save({ ble_passkey: cfg?.ble_passkey })}
-                    hint="6 dígitos para emparejar con autenticación"
+                    secureTextEntry
+                    value={passkeyDraft}
+                    onChangeText={setPasskeyDraft}
+                    placeholder={cfg?.ble_passkey_set ? 'Configurado (oculto)' : '0 o 100000–999999'}
+                    hint="6 dígitos para emparejar con autenticación; se guarda con el botón."
+                />
+                <Button
+                    label="Guardar passkey BLE"
+                    variant="ghost"
+                    full
+                    disabled={busy || !cfg}
+                    onPress={savePasskey}
                 />
                 <View className="flex-row gap-2 mt-2">
                     <View className="flex-1"><Button label="BLE on"  variant="ghost" full onPress={async () => { try { await client.bleControl('on');  toast('BLE on', 'ok'); } catch (e: any) { toast(e.message, 'error'); } }} /></View>
@@ -992,7 +1540,7 @@ function AdvancedTab({ device }: { device: SavedDevice }) {
                             label="Reconfigurar por Bluetooth"
                             variant="ghost"
                             full
-                            onPress={() => router.push({ pathname: '/ble-setup', params: { id: device.bleId, name: device.hostname, existing: device.id } })}
+                            onPress={() => router.push({ pathname: '/ble-setup', params: { id: device.bleId!, name: device.hostname, existing: device.id } })}
                             icon={<Ionicons name="bluetooth" size={14} color={colors.fg} />}
                         />
                     </View>
@@ -1003,19 +1551,51 @@ function AdvancedTab({ device }: { device: SavedDevice }) {
                 <Section title="Mantenimiento" />
                 <View className="flex-row gap-2 mb-2">
                     <View className="flex-1">
-                        <Button label="Reiniciar" variant="ghost" full onPress={async () => { try { await client.reboot(); toast('Reiniciando...', 'info'); } catch (e: any) { toast(e.message, 'error'); } }} />
+                        <Button
+                            label="Reiniciar"
+                            variant="ghost"
+                            full
+                            onPress={() => confirmAction(
+                                'Reiniciar nodo',
+                                'El nodo se reiniciará y volverá a conectarse en unos segundos.',
+                                'Reiniciar',
+                                false,
+                                async () => {
+                                    try { await client.reboot(); toast('Reiniciando...', 'info'); } catch (e: any) { toast(e.message, 'error'); }
+                                },
+                            )}
+                        />
                     </View>
                     <View className="flex-1">
-                        <Button label="Olvidar WiFi" variant="warn" full onPress={async () => { try { await client.forgetWifi(); toast('Portal abierto', 'info'); } catch (e: any) { toast(e.message, 'error'); } }} />
+                        <Button
+                            label="Olvidar WiFi"
+                            variant="warn"
+                            full
+                            onPress={() => confirmAction(
+                                'Olvidar credenciales WiFi',
+                                'El nodo se desconectará de tu red y abrirá su portal de configuración.',
+                                'Olvidar WiFi',
+                                true,
+                                async () => {
+                                    try { await client.forgetWifi(); toast('Portal abierto', 'info'); } catch (e: any) { toast(e.message, 'error'); }
+                                },
+                            )}
+                        />
                     </View>
                 </View>
                 <Button
                     label="Reset de fábrica"
                     variant="danger"
                     full
-                    onPress={async () => {
-                        try { await client.factory(); toast('Reset solicitado', 'info'); } catch (e: any) { toast(e.message, 'error'); }
-                    }}
+                    onPress={() => confirmAction(
+                        'Reset de fábrica',
+                        'Esto borra TODA la configuración del nodo (WiFi, MQTT, calibración, programador, BLE y token API). ¿Seguro?',
+                        'Borrar todo',
+                        true,
+                        async () => {
+                            try { await client.factory(); toast('Reset solicitado', 'info'); } catch (e: any) { toast(e.message, 'error'); }
+                        },
+                    )}
                     icon={<Ionicons name="warning-outline" size={14} color={colors.danger} />}
                 />
                 <Text className="text-muted text-xs mt-2">
@@ -1027,7 +1607,7 @@ function AdvancedTab({ device }: { device: SavedDevice }) {
                     label="Quitar de mi lista"
                     variant="ghost"
                     full
-                    onPress={() => { remove(device.id); router.back(); }}
+                    onPress={onRemove}
                     icon={<Ionicons name="trash-outline" size={14} color={colors.fg} />}
                 />
             </Card>

@@ -1,12 +1,12 @@
 // AutoRoller — punto de entrada
 //
 // Arquitectura:
-//   - Core 1 (PRO): tarea de motor (alta prioridad, baja latencia).
-//   - Core 0 (APP): tareas de red (WiFi, BLE, HTTP, MQTT, NTP, scheduler) y UI.
-// El loop de Arduino corre en Core 1 por defecto; lo usamos para la UI/LED y
-// desplazamos el motor a una tarea propia con un quantum agresivo.
+//   - Core 0: tarea de red (WiFi, BLE, HTTP, MQTT, NTP, scheduler).
+//   - Core 1 (en dual-core) / Core 0 (en ESP32-C3 unicore): tarea de motor
+//     (alta prioridad, baja latencia) y loop de Arduino (UI/botones/LED).
 
 #include <Arduino.h>
+#include <esp_idf_version.h>
 #include <esp_task_wdt.h>
 
 #include "ble_provisioning.h"
@@ -21,9 +21,6 @@
 #include "web_server.h"
 #include "wifi_manager.h"
 
-// Task Watchdog: si una tarea registrada no hace `esp_task_wdt_reset()` en
-// este tiempo, el chip se reinicia. Margen generoso porque la calibración
-// en `motor::tick()` puede tardar varios segundos buscando endstops.
 static constexpr uint32_t TWDT_TIMEOUT_S = 30;
 
 static storage::Settings g_settings;
@@ -46,12 +43,16 @@ void setup() {
     Serial.begin(115200);
     delay(50);
     Serial.printf("\n\nAutoRoller v%s · arrancando...\n", AUTOROLLER_FIRMWARE_VERSION);
+    Serial.printf("  hw        = %s / %s / led=%s / btn=%s / end=%s\n",
+                  HW_BOARD_NAME, HW_DRIVER_NAME, HW_LED_NAME,
+                  HW_BUTTONS_NAME, HW_ENDSTOPS_NAME);
 
     initSettingsLock();
     storage::begin();
     g_settings = storage::load();
     Serial.printf("  hostname  = %s\n", g_settings.hostname.c_str());
-    Serial.printf("  mqtt      = %s\n", g_settings.mqtt_enabled ? "on" : "off");
+    Serial.printf("  mqtt      = %s (tls=%d)\n",
+                  g_settings.mqtt_enabled ? "on" : "off", (int)g_settings.mqtt_tls);
     Serial.printf("  endstops  = %s\n", g_settings.use_endstops ? "on" : "off");
     Serial.printf("  ble       = %s (policy=%u)\n",
                   g_settings.ble_enabled ? "on" : "off", g_settings.ble_policy);
@@ -64,20 +65,39 @@ void setup() {
     bleprov::begin(g_settings);
     timesync::begin(g_settings);
     scheduler::begin(g_settings);
-    ui::begin();
+    ui::begin(g_settings.led_brightness);
 
-    // Watchdog: arrancarlo después de begin() para no morirnos durante init.
+    // Watchdog compatible con ESP-IDF v4 y v5.
+#if defined(ESP_IDF_VERSION) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+    esp_task_wdt_config_t wdtCfg{};
+    wdtCfg.timeout_ms     = TWDT_TIMEOUT_S * 1000U;
+    wdtCfg.idle_core_mask = 0;
+    wdtCfg.trigger_panic  = true;
+    esp_err_t wdtErr = esp_task_wdt_reconfigure(&wdtCfg);
+    if (wdtErr != ESP_OK) {
+        esp_task_wdt_init(&wdtCfg);
+    }
+#else
     esp_task_wdt_init(TWDT_TIMEOUT_S, /*panic=*/true);
+#endif
 
-    // Tarea de red en Core 0
-    xTaskCreatePinnedToCore(networkTask, "net", NETWORK_TASK_STACK,
-                            nullptr, NETWORK_TASK_PRIO, nullptr,
-                            NETWORK_TASK_CORE);
+    BaseType_t okNet = xTaskCreatePinnedToCore(
+        networkTask, "net", NETWORK_TASK_STACK,
+        nullptr, NETWORK_TASK_PRIO, nullptr, NETWORK_TASK_CORE);
+    if (okNet != pdPASS) {
+        Serial.println("[BOOT] FATAL: no se pudo crear networkTask");
+        delay(1000);
+        ESP.restart();
+    }
 
-    // Tarea de motor en Core 1
-    xTaskCreatePinnedToCore(motor::task, "motor", MOTOR_TASK_STACK,
-                            nullptr, MOTOR_TASK_PRIO, nullptr,
-                            MOTOR_TASK_CORE);
+    BaseType_t okMotor = xTaskCreatePinnedToCore(
+        motor::task, "motor", MOTOR_TASK_STACK,
+        nullptr, MOTOR_TASK_PRIO, nullptr, MOTOR_TASK_CORE);
+    if (okMotor != pdPASS) {
+        Serial.println("[BOOT] FATAL: no se pudo crear motorTask");
+        delay(1000);
+        ESP.restart();
+    }
 
     // Loop de Arduino también vigilado.
     esp_task_wdt_add(NULL);
@@ -86,16 +106,9 @@ void setup() {
 }
 
 void loop() {
-    // Core 1, baja prioridad → UI
+    // UI local (botones + LED throttled a ~30 Hz).
+    // MQTT y BLE se ejecutan exclusivamente en networkTask (Core 0).
     ui::loop();
     esp_task_wdt_reset();
     delay(5);
-
-    // Publicación MQTT periódica del estado (1 Hz aprox.)
-    static uint32_t s_last = 0;
-    if (millis() - s_last > 1000) {
-        s_last = millis();
-        if (mqtt::isConnected()) mqtt::publishState();
-        bleprov::notifyStatusChange();
-    }
 }

@@ -22,19 +22,24 @@ export default function SettingsScreen() {
     const count      = useDevices((s) => s.devices.length);
     const roomsCount = useRooms((s) => s.rooms.length);
     const presetsCount = usePresets((s) => s.presets.length);
+    const pruneAllDevices = usePresets((s) => s.pruneAllDevices);
     const toast      = useUi((s) => s.push);
 
     const askClear = () => {
         Alert.alert(
             'Borrar todos los dispositivos',
-            `Vas a quitar ${count} dispositivo${count !== 1 ? 's' : ''} de tu lista local. ` +
+            `Vas a quitar ${count} dispositivo${count !== 1 ? 's' : ''} de tu lista local y limpiar sus referencias en presets. ` +
             'Los nodos físicos siguen funcionando — sólo se borra el registro de esta app.',
             [
                 { text: 'Cancelar', style: 'cancel' },
                 {
                     text: 'Borrar',
                     style: 'destructive',
-                    onPress: () => { clear(); toast('Lista vacía', 'info'); },
+                    onPress: () => {
+                        clear();
+                        pruneAllDevices();
+                        toast('Lista vacía', 'info');
+                    },
                 },
             ],
         );
@@ -82,9 +87,9 @@ export default function SettingsScreen() {
 
                 <Card>
                     <Section title="Recursos" />
-                    <LinkRow icon="book-outline"      label="Documentación del proyecto" url="https://github.com/" />
-                    <LinkRow icon="bluetooth-outline" label="Provisionamiento por BLE"    url="https://github.com/" />
-                    <LinkRow icon="code-slash-outline" label="API REST y MQTT"            url="https://github.com/" />
+                    <LinkRow icon="book-outline"       label="Repositorio AutoRoller"   url="https://github.com/gcoayla/AutoRoller" />
+                    <LinkRow icon="bluetooth-outline"  label="Provisionamiento por BLE" url="https://github.com/gcoayla/AutoRoller#readme" />
+                    <LinkRow icon="code-slash-outline" label="API REST y MQTT"          url="https://github.com/gcoayla/AutoRoller#readme" />
                 </Card>
             </ScrollView>
         </Screen>

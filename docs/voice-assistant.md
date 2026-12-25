@@ -1,113 +1,97 @@
 # Asistente de voz casero — hoja de ruta
 
 > Este documento recoge la **arquitectura propuesta** para el futuro asistente
-> de voz que controlará los nodos AutoRoller. **No es código todavía**; es la
-> guía que vas a seguir cuando lo abordes. La idea es que cuando llegues a
-> este punto, AutoRoller ya esté funcionando con MQTT/HTTP y solo haya que
-> añadir la "boca y los oídos".
+> de voz local que controlará los nodos AutoRoller. El puente de ejemplo
+> [`examples/voice-bridge.py`](../examples/voice-bridge.py) ya existe y es
+> funcional para traducir frases en español → MQTT; el satélite de hardware y el
+> pipeline de audio (wake word / STT / TTS) aún no están implementados.
 
 ## Principios
 
-- **Local-first**: nada sale de tu LAN. Sin Alexa, sin Google, sin
-  dependencias en la nube.
-- **Modular**: STT, intents y TTS son tres servicios desacoplados que se
-  pueden reemplazar.
-- **Texto plano por debajo**: el resultado final de "entender una orden" es
-  publicar un mensaje MQTT. Eso ya lo entiende AutoRoller.
-- **Hardware compartido**: los mismos ESP32 de los nodos de cortina se pueden
-  usar como satélites de captura de audio.
+- **Local-first**: nada sale de tu LAN. Sin Alexa, sin Google, sin nube.
+- **Modular**: wake word, STT, intents y TTS son piezas independientes.
+- **MQTT como bus único**: traducir una orden consiste en publicar un mensaje
+  en `autoroller/<hostname>/cmd/<acción>`.
+- **Nodos de voz dedicados (separados del motor)**: el satélite de audio **no**
+  debe correr en el mismo MCU que controla la cortina (un ESP32-WROOM-32 o
+  ESP32-C3 estándar no tiene PSRAM suficiente y el procesamiento de audio
+  competiría con la tarea de motor). Usa una placa **ESP32-S3 con PSRAM**
+  dedicada exclusivamente como satélite.
 
 ## Arquitectura propuesta
 
 ```
-       ┌────────────────┐  WAV/Opus  ┌──────────────────────┐
-       │ ESP32 satélite │ ─────────▶ │ Servicio en tu PC /  │
-       │ INMP441 + LED  │            │ Raspberry Pi / NAS   │
-       │ wake word      │ ◀───── TTS │  • STT (Whisper)     │
-       └────────────────┘   audio    │  • NLU (intents)     │
-                                     │  • TTS (Piper)       │
-                                     │  • Bridge → MQTT     │
-                                     └──────────┬───────────┘
-                                                │ MQTT
-                                                ▼
-                                ┌─────────────────────────────┐
-                                │ Brokers Mosquitto + Nodos   │
-                                │ AutoRoller (cortinas, etc.) │
-                                └─────────────────────────────┘
+       ┌──────────────────────┐  WAV/Opus  ┌──────────────────────┐
+       │ Satélite ESP32-S3    │ ─────────▶ │ Servicio en tu PC /  │
+       │ (PSRAM + USB nativo) │            │ Raspberry Pi / NAS   │
+       │ INMP441 + MAX98357A  │ ◀───── TTS │  • STT (Whisper.cpp) │
+       │ wake word local      │   audio    │  • voice-bridge.py   │
+       └──────────────────────┘            │  • TTS (Piper)       │
+                                           └──────────┬───────────┘
+                                                      │ MQTT (TLS opc.)
+                                                      ▼
+                                      ┌─────────────────────────────┐
+                                      │ Broker Mosquitto + Nodos    │
+                                      │ AutoRoller v1.2.0 (cortinas)│
+                                      │ (DevKit / C3 / D1 / XIAO)   │
+                                      └─────────────────────────────┘
 ```
 
-### Componentes
+### Componentes recomendados
 
-| Pieza               | Recomendación                            | Notas                                    |
-| ------------------- | ---------------------------------------- | ---------------------------------------- |
-| Micrófono           | **INMP441** (I²S)                        | 5 €, calidad excelente, omnidireccional  |
-| Altavoz             | MAX98357A + altavoz 8 Ω 1-2 W            | I²S, sin ruido                           |
-| Placa satélite      | **ESP32-S3** (PSRAM, USB nativo)         | Necesaria para wake word local en MCU    |
-| Wake word           | [microWakeWord](https://github.com/kahrendt/microWakeWord) o [openWakeWord](https://github.com/dscripka/openWakeWord) | Local, "Hey casa" personalizada |
-| STT                 | **Whisper.cpp** (modelo `small` ó `base`) en tu PC/RPi | Suficiente para órdenes cortas          |
-| NLU / intents       | **Rhasspy** o un parser regex propio     | Empieza con regex, te sobrará            |
-| TTS                 | **Piper** (voces es-ES de calidad)       | Generación local en <1 s en RPi 4        |
-| Mensajería          | **Mosquitto** (mismo broker que AutoRoller) | Una sola fuente de la verdad           |
+| Pieza | Recomendación | Notas |
+| --- | --- | --- |
+| Placa satélite | **ESP32-S3 con PSRAM y USB nativo** (p. ej. DevKitC-1 N8R8 / N16R8) | **Obligatoria** para `microWakeWord` / buffering de audio; los nodos estándar `esp32dev` / `esp32c3` no sustituyen al satélite |
+| Micrófono | **INMP441** (I²S) | Económico, omnidireccional, buena relación señal/ruido |
+| Altavoz | **MAX98357A** + altavoz 8 Ω 1–2 W | Amplificador I²S limpio |
+| Wake word | [microWakeWord](https://github.com/kahrendt/microWakeWord) o [openWakeWord](https://github.com/dscripka/openWakeWord) | Local, entrenable |
+| STT | **Whisper.cpp** (modelo `small` o `base`) en PC/RPi | Suficiente para órdenes cortas |
+| Parser intents | [`examples/voice-bridge.py`](../examples/voice-bridge.py) (regex) o Rhasspy | Ya incluido; publica en MQTT con `paho-mqtt >= 2.0` |
+| TTS | **Piper** (voces es-ES) | Síntesis local en < 1 s |
+| Broker | **Mosquitto** (puerto `8883` con TLS + ACLs) | Mismo broker que AutoRoller y Home Assistant |
 
-### Flujo paso a paso
+## Puente de intents ya disponible (`examples/voice-bridge.py`)
 
-1. El satélite ESP32 escucha continuamente con el INMP441.
-2. Detecta la wake word con un modelo TFLite Micro local (CPU < 30 %).
-3. Emite el LED en azul, abre un stream de audio Opus por websocket o por
-   MQTT (topic `voice/<sat>/audio`).
-4. El servicio en tu PC/RPi:
-   1. Pasa el audio a Whisper → texto.
-   2. Pasa el texto al NLU → estructura `{intent, slots}`.
-   3. Mapea el intent a un comando MQTT de AutoRoller.
-   4. Sintetiza con Piper la confirmación ("Cortina del salón cerrada") y la
-      devuelve al satélite.
-5. AutoRoller recibe el comando MQTT y mueve la cortina.
+El repositorio incluye un parser funcional en español que convierte texto
+transcrito en comandos MQTT usando los hostnames estandarizados v1.2.0
+(`autoroller-salon`, `autoroller-cocina`, `autoroller-dormitorio`,
+`autoroller-habitacion`):
 
-### Mapeo de intents → MQTT (ejemplo)
+```bash
+pip install "paho-mqtt>=2.0"
 
-```yaml
-- intent: cover_set
-  examples:
-    - "sube la cortina del [salón|cocina|dormitorio]"
-    - "baja la cortina del {room}"
-    - "cierra la cortina"
-    - "pon la cortina al {percent} por ciento"
-  action:
-    topic: "autoroller/{room|default('salon')}/cmd/{set|open|close}"
-    payload: "{percent}"
+# Probar sin broker (--dry-run)
+python3 examples/voice-bridge.py --dry-run "pon el dormitorio a la mitad"
+
+# Publicar en tu broker (variables de entorno recomendadas)
+MQTT_HOST=192.168.1.10 MQTT_TLS=1 MQTT_PORT=8883 \
+MQTT_USER=voice MQTT_PASS=Secreta \
+python3 examples/voice-bridge.py "sube la cortina del salón"
 ```
 
-Para empezar, basta con un parser de 30 líneas en Python que reconozca los
-patrones más comunes; un NLU completo no es imprescindible.
+Detalles de seguridad del puente:
 
-## Mínimo viable (3 hitos)
+- **No incluye broker por defecto** (exige `MQTT_HOST` o `--broker` salvo en `--dry-run`).
+- Excluye deliberadamente la **calibración** por voz para evitar movimientos no deseados.
+- Exige frases inequívocas para detener (`para la/el`, `detén`, `stop`, `frena`)
+  para que *"para dormir"* nunca dispare `STOP`.
+- Si quieres integración rápida con Home Assistant Assist / Wyoming, puedes
+  exponer las entidades `cover` creadas automáticamente por el **MQTT
+  Auto-Discovery** nativo de AutoRoller v1.2.0.
 
-1. **MVP1 — push-to-talk desde el móvil**:
-   App o web local con un botón "hablar". Manda audio al servidor, que
-   transcribe con Whisper y publica MQTT. **Ningún hardware extra**.
-2. **MVP2 — satélite ESP32 con botón físico**:
-   Reemplaza el botón del móvil por un ESP32 con micrófono y un pulsador.
-   Aún sin wake word.
-3. **MVP3 — wake word**:
-   Añade microWakeWord ("Hey casa") en el ESP32. Manos libres total.
+## Hitos propuestos (MVP)
 
-## Por qué encaja con AutoRoller
+1. **MVP1 — push-to-talk desde móvil / PC (sin hardware extra)**:
+   grabar audio → Whisper.cpp → `examples/voice-bridge.py` → MQTT.
+2. **MVP2 — satélite ESP32-S3 con botón físico**:
+   INMP441 + botón → stream de audio → PC/RPi → respuesta opcional con Piper.
+3. **MVP3 — wake word manos libres**:
+   añadir `microWakeWord` en el ESP32-S3 (con PSRAM) y confirmar por LED/altavoz.
 
-- AutoRoller ya **es controlable por MQTT** sin cambios. Cualquier asistente
-  que publique en los topics correctos lo controla.
-- Los topics son legibles por humanos: si algo va mal, `mosquitto_sub -t '#'`
-  te dice exactamente qué se está enviando.
-- El asistente puede vivir en cualquier sitio (un Pi, tu PC, una VPS local) y
-  apagarse sin afectar al control físico (botones) ni al panel web.
-
-## Recursos para arrancar
+## Recursos
 
 - [ESPHome voice assistant guide](https://esphome.io/components/voice_assistant.html)
-  (referencia técnica de cómo lo hacen otros).
-- [Rhasspy 3](https://rhasspy.readthedocs.io/) (suite local todo-en-uno).
-- [Whisper.cpp](https://github.com/ggerganov/whisper.cpp).
-- [Piper](https://github.com/rhasspy/piper).
-- [microWakeWord](https://github.com/kahrendt/microWakeWord).
-
-Cuando llegues a este punto, abre una rama nueva (`voice-assistant-v0`),
-empieza por el MVP1 y crea `firmware-voice/` para el satélite.
+- [Rhasspy 3](https://rhasspy.readthedocs.io/)
+- [Whisper.cpp](https://github.com/ggerganov/whisper.cpp)
+- [Piper](https://github.com/rhasspy/piper)
+- [microWakeWord](https://github.com/kahrendt/microWakeWord)
